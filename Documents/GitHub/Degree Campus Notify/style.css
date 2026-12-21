@@ -624,6 +624,18 @@ button {
   color: var(--green-dark);
 }
 
+.field-hint {
+  font-size: 0.77rem;
+  color: var(--text-tertiary);
+  line-height: 1.35;
+}
+
+.verify-email-highlight {
+  color: var(--text-primary);
+  font-weight: 650;
+  word-break: break-all;
+}
+
 /* Student Empty Card */
 .empty-card {
   align-items: center;
@@ -1024,6 +1036,17 @@ button:focus-visible {
   color: var(--green-dark);
   box-shadow: none;
   opacity: 1;
+}
+
+.btn-secondary {
+  background: var(--surface-secondary);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .btn-danger {

@@ -12,6 +12,7 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendEmailVerification,
   sendPasswordResetEmail,
   updateProfile,
   signOut
@@ -133,6 +134,12 @@ const dom = {
   resetSubmitBtn: document.getElementById("reset-submit-btn"),
   backToSigninBtn: document.getElementById("back-to-signin-btn"),
 
+  verifyEmailPanel: document.getElementById("verify-email-panel"),
+  verifyEmailAddress: document.getElementById("verify-email-address"),
+  checkVerifiedBtn: document.getElementById("check-verified-btn"),
+  resendVerificationBtn: document.getElementById("resend-verification-btn"),
+  verifySignoutBtn: document.getElementById("verify-signout-btn"),
+
   authenticatedArea: document.getElementById("authenticated-area"),
   pushDot: document.getElementById("push-dot"),
   pushStatusText: document.getElementById("push-status-text"),
@@ -235,7 +242,9 @@ const dom = {
 const state = {
   theme: getInitialTheme(),
   user: null,
-  authScreen: "signin", // "signin" | "signup" | "reset"
+  authScreen: "signin", // "signin" | "signup" | "reset" | "verify"
+  isSendingVerification: false,
+  pendingProfile: null,
   signupRole: "student",
   role: localStorage.getItem(STORAGE_KEYS.role) === "teacher" ? "teacher" : "student",
   semester: localStorage.getItem(STORAGE_KEYS.semester) || "3rd Semester",
@@ -362,6 +371,9 @@ function bindEvents() {
   dom.signinForm.addEventListener("submit", handleSignIn);
   dom.signupForm.addEventListener("submit", handleSignUp);
   dom.resetForm.addEventListener("submit", handleResetPassword);
+  dom.checkVerifiedBtn.addEventListener("click", handleCheckVerified);
+  dom.resendVerificationBtn.addEventListener("click", handleResendVerification);
+  dom.verifySignoutBtn.addEventListener("click", handleSignOut);
   dom.signoutBtn.addEventListener("click", handleSignOut);
 
   // Role switching & push alerts
@@ -486,15 +498,18 @@ function initMouseAnimations() {
 /* --------------------------------------------------------------------------
    4. Authentication UI & Handlers
    -------------------------------------------------------------------------- */
-function setAuthScreen(screen, { focus = false } = {}) {
+function setAuthScreen(screen, { focus = false, preserveFeedback = false } = {}) {
   state.authScreen = screen;
-  clearAuthFeedback();
+  if (!preserveFeedback) {
+    clearAuthFeedback();
+  }
 
   const isSignin = screen === "signin";
   const isSignup = screen === "signup";
   const isReset = screen === "reset";
+  const isVerify = screen === "verify";
 
-  dom.authTabs.classList.toggle("hidden", isReset);
+  dom.authTabs.classList.toggle("hidden", isReset || isVerify);
   dom.tabSigninBtn.classList.toggle("active", isSignin);
   dom.tabSigninBtn.setAttribute("aria-selected", String(isSignin));
   dom.tabSignupBtn.classList.toggle("active", isSignup);
@@ -503,6 +518,7 @@ function setAuthScreen(screen, { focus = false } = {}) {
   dom.signinForm.classList.toggle("hidden", !isSignin);
   dom.signupForm.classList.toggle("hidden", !isSignup);
   dom.resetForm.classList.toggle("hidden", !isReset);
+  dom.verifyEmailPanel.classList.toggle("hidden", !isVerify);
 
   if (focus) {
     if (isSignin) dom.signinEmail.focus();
@@ -544,8 +560,70 @@ function clearAuthFeedback() {
   dom.authFeedback.className = "auth-feedback hidden";
 }
 
-function isValidEmail(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+function validateGmailAddress(rawEmail) {
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!email) {
+    return { ok: false, email, message: "Please enter your @gmail.com address." };
+  }
+
+  const parts = email.split("@");
+  if (parts.length !== 2) {
+    return { ok: false, email, message: "Please enter a valid @gmail.com address." };
+  }
+
+  const [localPart, domain] = parts;
+  if (domain === "googlemail.com") {
+    return {
+      ok: false,
+      email,
+      message: "Please use your original @gmail.com address (not @googlemail.com)."
+    };
+  }
+  if (domain !== "gmail.com") {
+    return {
+      ok: false,
+      email,
+      message: "Only original @gmail.com accounts are allowed in this app."
+    };
+  }
+  if (localPart.includes("+")) {
+    return {
+      ok: false,
+      email,
+      message: "Gmail aliases with '+' are not allowed. Use your original @gmail.com address."
+    };
+  }
+  if (
+    !/^[a-z0-9.]+$/.test(localPart) ||
+    localPart.startsWith(".") ||
+    localPart.endsWith(".") ||
+    localPart.includes("..")
+  ) {
+    return {
+      ok: false,
+      email,
+      message: "Please enter a valid original @gmail.com address."
+    };
+  }
+
+  const strippedLocal = localPart.replace(/\./g, "");
+  if (strippedLocal.length < 6 || strippedLocal.length > 30) {
+    return {
+      ok: false,
+      email,
+      message: "Original Gmail usernames must be 6 to 30 characters long (excluding dots)."
+    };
+  }
+
+  return {
+    ok: true,
+    email,
+    canonicalEmail: `${strippedLocal}@gmail.com`
+  };
+}
+
+function isValidGmail(email) {
+  return validateGmailAddress(email).ok;
 }
 
 function ensureFirebaseReady() {
@@ -560,14 +638,16 @@ async function handleSignIn(event) {
   event.preventDefault();
   clearAuthFeedback();
 
-  const email = dom.signinEmail.value.trim();
+  const gmailCheck = validateGmailAddress(dom.signinEmail.value);
   const password = dom.signinPassword.value;
 
-  if (!isValidEmail(email)) {
-    showAuthFeedback("Please enter a valid email address.");
+  if (!gmailCheck.ok) {
+    showAuthFeedback(gmailCheck.message);
     dom.signinEmail.focus();
     return;
   }
+  dom.signinEmail.value = gmailCheck.email;
+
   if (!password) {
     showAuthFeedback("Please enter your password.");
     dom.signinPassword.focus();
@@ -579,9 +659,11 @@ async function handleSignIn(event) {
   dom.signinSubmitBtn.textContent = "Signing In…";
 
   try {
-    await signInWithEmailAndPassword(state.auth, email, password);
+    const cred = await signInWithEmailAndPassword(state.auth, gmailCheck.email, password);
     dom.signinPassword.value = "";
-    showToast("Signed in");
+    if (cred.user?.emailVerified) {
+      showToast("Signed in");
+    }
   } catch (err) {
     showAuthFeedback(formatAuthError(err));
   } finally {
@@ -595,7 +677,7 @@ async function handleSignUp(event) {
   clearAuthFeedback();
 
   const name = dom.signupName.value.trim();
-  const email = dom.signupEmail.value.trim();
+  const gmailCheck = validateGmailAddress(dom.signupEmail.value);
   const password = dom.signupPassword.value;
   const role = state.signupRole;
   const semester = dom.signupSem.value || "3rd Semester";
@@ -605,11 +687,13 @@ async function handleSignUp(event) {
     dom.signupName.focus();
     return;
   }
-  if (!isValidEmail(email)) {
-    showAuthFeedback("Please enter a valid email address.");
+  if (!gmailCheck.ok) {
+    showAuthFeedback(gmailCheck.message);
     dom.signupEmail.focus();
     return;
   }
+  dom.signupEmail.value = gmailCheck.email;
+
   if (password.length < 6) {
     showAuthFeedback("Password must be at least 6 characters.");
     dom.signupPassword.focus();
@@ -619,27 +703,111 @@ async function handleSignUp(event) {
 
   dom.signupSubmitBtn.disabled = true;
   dom.signupSubmitBtn.textContent = "Creating Account…";
+  state.isSendingVerification = true;
 
   try {
-    const cred = await createUserWithEmailAndPassword(state.auth, email, password);
+    const cred = await createUserWithEmailAndPassword(state.auth, gmailCheck.email, password);
     await updateProfile(cred.user, { displayName: name });
-    await setDoc(doc(state.db, "users", cred.user.uid), {
+    state.pendingProfile = {
       uid: cred.user.uid,
       name,
-      email,
+      email: gmailCheck.email,
+      canonicalEmail: gmailCheck.canonicalEmail,
       role,
-      semester,
-      createdAt: serverTimestamp()
-    });
+      semester
+    };
+
+    try {
+      await setDoc(doc(state.db, "users", cred.user.uid), {
+        uid: cred.user.uid,
+        name,
+        email: gmailCheck.email,
+        canonicalEmail: gmailCheck.canonicalEmail,
+        role,
+        semester,
+        createdAt: serverTimestamp()
+      });
+      state.pendingProfile = null;
+    } catch (profileErr) {
+      console.warn("Deferred user profile creation until Gmail verification:", profileErr);
+    }
+
+    await sendEmailVerification(cred.user);
     setSemester(semester);
     setRole(role);
     dom.signupPassword.value = "";
-    showToast("Account created");
+    dom.verifyEmailAddress.textContent = gmailCheck.email;
+    setAuthScreen("verify", { preserveFeedback: true });
+    showAuthFeedback(
+      `Verification link sent to ${gmailCheck.email}. Open your Gmail inbox (or spam folder), click the link, then tap "I've Verified My Gmail".`,
+      "success"
+    );
+    showToast("Verification email sent");
+  } catch (err) {
+    state.pendingProfile = null;
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    state.isSendingVerification = false;
+    dom.signupSubmitBtn.disabled = false;
+    dom.signupSubmitBtn.textContent = "Create Account";
+  }
+}
+
+async function handleCheckVerified() {
+  if (!ensureFirebaseReady() || !state.auth.currentUser) {
+    setAuthScreen("signin");
+    return;
+  }
+
+  dom.checkVerifiedBtn.disabled = true;
+  dom.checkVerifiedBtn.textContent = "Checking…";
+
+  try {
+    await state.auth.currentUser.reload();
+    const refreshed = state.auth.currentUser;
+    if (!refreshed.emailVerified) {
+      showAuthFeedback(
+        "Your Gmail is not verified yet. Please click the verification link in your Gmail inbox or spam folder."
+      );
+      return;
+    }
+
+    await refreshed.getIdToken(true);
+    await applySignedInUser({
+      uid: refreshed.uid,
+      email: refreshed.email,
+      displayName: refreshed.displayName,
+      emailVerified: true
+    });
+    showToast("Gmail verified!");
   } catch (err) {
     showAuthFeedback(formatAuthError(err));
   } finally {
-    dom.signupSubmitBtn.disabled = false;
-    dom.signupSubmitBtn.textContent = "Create Account";
+    dom.checkVerifiedBtn.disabled = false;
+    dom.checkVerifiedBtn.textContent = "I've Verified My Gmail";
+  }
+}
+
+async function handleResendVerification() {
+  if (!ensureFirebaseReady() || !state.auth.currentUser) {
+    setAuthScreen("signin");
+    return;
+  }
+
+  dom.resendVerificationBtn.disabled = true;
+  dom.resendVerificationBtn.textContent = "Sending…";
+
+  try {
+    await sendEmailVerification(state.auth.currentUser);
+    showAuthFeedback(
+      `A new verification link was sent to ${state.auth.currentUser.email}. Check your inbox and spam folder.`,
+      "success"
+    );
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.resendVerificationBtn.disabled = false;
+    dom.resendVerificationBtn.textContent = "Resend Verification Email";
   }
 }
 
@@ -647,21 +815,23 @@ async function handleResetPassword(event) {
   event.preventDefault();
   clearAuthFeedback();
 
-  const email = dom.resetEmail.value.trim();
-  if (!isValidEmail(email)) {
-    showAuthFeedback("Please enter a valid email address.");
+  const gmailCheck = validateGmailAddress(dom.resetEmail.value);
+  if (!gmailCheck.ok) {
+    showAuthFeedback(gmailCheck.message);
     dom.resetEmail.focus();
     return;
   }
+  dom.resetEmail.value = gmailCheck.email;
+
   if (!ensureFirebaseReady()) return;
 
   dom.resetSubmitBtn.disabled = true;
   dom.resetSubmitBtn.textContent = "Sending Reset Link…";
 
   try {
-    await sendPasswordResetEmail(state.auth, email);
+    await sendPasswordResetEmail(state.auth, gmailCheck.email);
     showAuthFeedback(
-      `Password reset link sent to ${email}. Check your inbox and spam folder.`,
+      `Password reset link sent to ${gmailCheck.email}. Check your inbox and spam folder.`,
       "success"
     );
   } catch (err) {
@@ -675,6 +845,7 @@ async function handleResetPassword(event) {
 async function handleSignOut() {
   if (!state.auth) return;
   try {
+    state.pendingProfile = null;
     await signOut(state.auth);
     setAuthScreen("signin");
     showToast("Signed out");
@@ -690,11 +861,11 @@ function formatAuthError(err) {
     case "auth/invalid-credential":
     case "auth/wrong-password":
     case "auth/user-not-found":
-      return "Incorrect email or password.";
+      return "Incorrect Gmail address or password.";
     case "auth/email-already-in-use":
-      return "An account with this email already exists.";
+      return "An account with this Gmail address already exists.";
     case "auth/invalid-email":
-      return "Please enter a valid email address.";
+      return "Please enter a valid original @gmail.com address.";
     case "auth/weak-password":
       return "Password should be at least 6 characters.";
     case "auth/too-many-requests":
@@ -704,32 +875,91 @@ function formatAuthError(err) {
   }
 }
 
+function clearSignedInWorkspace() {
+  stopRealtimeListeners();
+  state.currentClass = null;
+  state.allAcknowledgedDocs = [];
+  state.liveAttendees = [];
+  state.historyItems = [];
+  state.studyNotes = [];
+  clearPendingPdf();
+  state.hasInitializedSnapshot = false;
+  dom.historySection.classList.add("hidden");
+}
+
 async function applySignedInUser(user) {
-  state.user = user;
-  const isSignedIn = Boolean(user);
-
-  dom.authView.classList.toggle("hidden", isSignedIn);
-  dom.userBar.classList.toggle("hidden", !isSignedIn);
-  dom.roleNav.classList.toggle("hidden", !isSignedIn);
-  dom.authenticatedArea.classList.toggle("hidden", !isSignedIn);
-
-  if (!isSignedIn) {
-    stopRealtimeListeners();
-    state.currentClass = null;
-    state.allAcknowledgedDocs = [];
-    state.liveAttendees = [];
-    state.historyItems = [];
-    state.studyNotes = [];
-    clearPendingPdf();
-    state.hasInitializedSnapshot = false;
-    dom.historySection.classList.add("hidden");
+  if (!user) {
+    state.user = null;
+    dom.authView.classList.remove("hidden");
+    dom.userBar.classList.add("hidden");
+    dom.roleNav.classList.add("hidden");
+    dom.authenticatedArea.classList.add("hidden");
+    clearSignedInWorkspace();
+    if (state.authScreen === "verify") {
+      setAuthScreen("signin");
+    }
     return;
   }
 
+  const gmailCheck = validateGmailAddress(user.email);
+  if (!gmailCheck.ok) {
+    state.user = null;
+    clearSignedInWorkspace();
+    dom.authView.classList.remove("hidden");
+    dom.userBar.classList.add("hidden");
+    dom.roleNav.classList.add("hidden");
+    dom.authenticatedArea.classList.add("hidden");
+    if (state.auth?.currentUser) {
+      await signOut(state.auth).catch(() => {});
+    }
+    setAuthScreen("signin");
+    showAuthFeedback(gmailCheck.message);
+    return;
+  }
+
+  if (!user.emailVerified) {
+    state.user = null;
+    clearSignedInWorkspace();
+    dom.authView.classList.remove("hidden");
+    dom.userBar.classList.add("hidden");
+    dom.roleNav.classList.add("hidden");
+    dom.authenticatedArea.classList.add("hidden");
+    dom.verifyEmailAddress.textContent = gmailCheck.email;
+
+    if (state.isSendingVerification) {
+      setAuthScreen("verify", { preserveFeedback: true });
+    } else {
+      setAuthScreen("verify");
+      showAuthFeedback(
+        "Please verify your Gmail address before accessing Degree Campus Notify."
+      );
+    }
+    return;
+  }
+
+  state.user = user;
+  dom.authView.classList.add("hidden");
+  dom.userBar.classList.remove("hidden");
+  dom.roleNav.classList.remove("hidden");
+  dom.authenticatedArea.classList.remove("hidden");
+
   const displayName = user.displayName || user.email?.split("@")[0] || "Campus User";
   dom.userDisplayName.textContent = displayName;
-  dom.userEmailLabel.textContent = user.email || "";
+  dom.userEmailLabel.textContent = gmailCheck.email;
   dom.userAvatar.textContent = displayName.charAt(0).toUpperCase();
+
+  if (IS_FIREBASE_CONFIGURED && state.db && user.uid && state.pendingProfile?.uid === user.uid) {
+    const profileToSave = state.pendingProfile;
+    state.pendingProfile = null;
+    try {
+      await setDoc(doc(state.db, "users", user.uid), {
+        ...profileToSave,
+        createdAt: serverTimestamp()
+      });
+    } catch (err) {
+      console.warn("Could not save pending user profile:", err);
+    }
+  }
 
   let resolvedRole = user.role || state.role;
   let resolvedSem = user.semester || state.semester;
@@ -882,7 +1112,8 @@ async function initFirebaseBackend() {
         applySignedInUser({
           uid: firebaseUser.uid,
           email: firebaseUser.email,
-          displayName: firebaseUser.displayName
+          displayName: firebaseUser.displayName,
+          emailVerified: firebaseUser.emailVerified
         });
       } else {
         applySignedInUser(null);

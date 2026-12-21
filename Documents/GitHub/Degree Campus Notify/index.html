@@ -137,13 +137,16 @@
           <!-- Sign In Form -->
           <form id="signin-form" class="auth-form" novalidate>
             <div class="field-group">
-              <label class="field-label" for="signin-email">Email</label>
+              <label class="field-label" for="signin-email">Gmail Address</label>
               <input
                 id="signin-email"
                 class="text-input"
                 type="email"
+                inputmode="email"
+                autocapitalize="none"
+                spellcheck="false"
                 autocomplete="email"
-                placeholder="you@campus.edu"
+                placeholder="yourname@gmail.com"
                 required
               />
             </div>
@@ -219,15 +222,19 @@
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="signup-email">Email</label>
+              <label class="field-label" for="signup-email">Gmail Address</label>
               <input
                 id="signup-email"
                 class="text-input"
                 type="email"
+                inputmode="email"
+                autocapitalize="none"
+                spellcheck="false"
                 autocomplete="email"
-                placeholder="you@campus.edu"
+                placeholder="yourname@gmail.com"
                 required
               />
+              <span class="field-hint">Only original, verified @gmail.com accounts are allowed (no + aliases).</span>
             </div>
 
             <div class="field-group">
@@ -269,13 +276,16 @@
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="reset-email">Email</label>
+              <label class="field-label" for="reset-email">Gmail Address</label>
               <input
                 id="reset-email"
                 class="text-input"
                 type="email"
+                inputmode="email"
+                autocapitalize="none"
+                spellcheck="false"
                 autocomplete="email"
-                placeholder="you@campus.edu"
+                placeholder="yourname@gmail.com"
                 required
               />
             </div>
@@ -288,6 +298,30 @@
               Back to Sign In
             </button>
           </form>
+
+          <!-- Gmail Verification Panel -->
+          <div id="verify-email-panel" class="auth-form hidden">
+            <div class="reset-header">
+              <h2 class="card-title">Verify Your Gmail</h2>
+              <p class="reset-subtitle">
+                We sent a verification link to
+                <strong id="verify-email-address" class="verify-email-highlight">yourname@gmail.com</strong>.
+                Open your Gmail inbox (or spam folder) and click the link to activate your account.
+              </p>
+            </div>
+
+            <button id="check-verified-btn" class="btn-primary btn-large" type="button">
+              I've Verified My Gmail
+            </button>
+
+            <button id="resend-verification-btn" class="btn-secondary btn-large" type="button">
+              Resend Verification Email
+            </button>
+
+            <button id="verify-signout-btn" class="btn-text auth-back-btn" type="button">
+              Use a different Gmail
+            </button>
+          </div>
         </div>
       </section>
 

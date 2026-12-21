@@ -2,7 +2,7 @@
    Degree Campus Notify — Service Worker (PWA Cache + Firebase Cloud Messaging)
    ========================================================================== */
 
-const CACHE_NAME = "degree-campus-notify-v3";
+const CACHE_NAME = "degree-campus-notify-v4";
 const APP_SHELL = [
   "./",
   "./index.html",
