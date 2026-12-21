@@ -1,0 +1,37 @@
+{
+  "name": "Degree Campus Notify",
+  "short_name": "Campus Notify",
+  "description": "Minimalist real-time class start alerts for teachers and students.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FEF9E2",
+  "theme_color": "#007AFF",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icons/2026_01_22_09_23_58.webp",
+      "sizes": "500x591",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}

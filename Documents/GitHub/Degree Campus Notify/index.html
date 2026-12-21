@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Degree Campus Notify</title>
+  <meta name="description" content="Real-time class start alerts for teachers and students at Degree Campus." />
+
+  <!-- PWA & Mobile Home Screen Support -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta id="theme-color-meta" name="theme-color" content="#FEF9E2" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Degree Campus Notify" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="cursor-glow" class="cursor-glow" aria-hidden="true"></div>
+  <!-- Apple-style Frosted Translucent Navigation Bar -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon">
+          <img
+            class="brand-logo"
+            src="./icons/2026_01_22_09_23_58.webp"
+            alt="Degree Campus Logo"
+          />
+        </span>
+        <div class="brand-text">
+          <h1 class="brand-title">Degree Campus Notify</h1>
+          <div class="brand-subrow">
+            <span class="brand-subtitle">BIT · Degree Campus</span>
+            <span id="mode-badge" class="mode-badge hidden" title="Connection status">Live</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Apple-style 2-option Theme Switcher (Light / Dark) -->
+      <div class="theme-switch" role="group" aria-label="Appearance Mode">
+        <button
+          id="theme-light-btn"
+          class="theme-btn active"
+          data-theme-choice="light"
+          type="button"
+          aria-pressed="true"
+          aria-label="Light mode"
+          title="Light mode"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+          <span>Light</span>
+        </button>
+        <button
+          id="theme-dark-btn"
+          class="theme-btn"
+          data-theme-choice="dark"
+          type="button"
+          aria-pressed="false"
+          aria-label="Dark mode"
+          title="Dark mode"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <span>Dark</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Signed-in Account Controls -->
+    <div id="user-bar" class="user-bar hidden">
+      <div class="user-info">
+        <span id="user-avatar" class="user-avatar" aria-hidden="true">U</span>
+        <div class="user-meta">
+          <div class="user-name-row">
+            <span id="user-display-name" class="user-name">User</span>
+            <span id="user-sem-badge" class="sem-badge">3rd Sem</span>
+          </div>
+          <span id="user-email-label" class="user-email">—</span>
+        </div>
+      </div>
+      <button id="signout-btn" class="btn-pill btn-pill-neutral" type="button">Sign Out</button>
+    </div>
+
+    <!-- Apple-style Segmented Control for Role Switching (visible when signed in) -->
+    <nav id="role-nav" class="segmented-control hidden" role="tablist" aria-label="Select Role">
+      <button
+        id="role-student-btn"
+        class="segment-btn active"
+        role="tab"
+        aria-selected="true"
+        data-role="student"
+        type="button"
+      >
+        Student
+      </button>
+      <button
+        id="role-teacher-btn"
+        class="segment-btn"
+        role="tab"
+        aria-selected="false"
+        data-role="teacher"
+        type="button"
+      >
+        Teacher
+      </button>
+    </nav>
+
+    <main class="app-main">
+      <!-- AUTHENTICATION VIEW -->
+      <section id="auth-view" class="view-panel" aria-label="Account Sign In">
+        <div class="card auth-card">
+          <div class="auth-intro">
+            <h2 class="auth-heading">Campus Class Alerts</h2>
+            <p class="auth-subtext">Sign in to send live class notifications or confirm attendance.</p>
+          </div>
+
+          <div id="auth-tabs" class="segmented-control" role="tablist" aria-label="Authentication Mode">
+            <button id="tab-signin-btn" class="segment-btn active" role="tab" aria-selected="true" type="button">
+              Sign In
+            </button>
+            <button id="tab-signup-btn" class="segment-btn" role="tab" aria-selected="false" type="button">
+              Create Account
+            </button>
+          </div>
+
+          <div id="auth-feedback" class="auth-feedback hidden" role="alert"></div>
+
+          <!-- Sign In Form -->
+          <form id="signin-form" class="auth-form" novalidate>
+            <div class="field-group">
+              <label class="field-label" for="signin-email">Email</label>
+              <input
+                id="signin-email"
+                class="text-input"
+                type="email"
+                autocomplete="email"
+                placeholder="you@campus.edu"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signin-password">Password</label>
+              <div class="input-wrap">
+                <input
+                  id="signin-password"
+                  class="text-input has-icon"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="Enter your password"
+                  required
+                />
+                <button
+                  class="password-toggle"
+                  type="button"
+                  data-toggle-target="signin-password"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  Show
+                </button>
+              </div>
+              <div class="forgot-row">
+                <button id="forgot-password-btn" class="btn-link" type="button">
+                  Forgot password?
+                </button>
+              </div>
+            </div>
+
+            <button id="signin-submit-btn" class="btn-primary btn-large" type="submit">
+              Sign In
+            </button>
+          </form>
+
+          <!-- Create Account Form -->
+          <form id="signup-form" class="auth-form hidden" novalidate>
+            <div class="field-group">
+              <label class="field-label" for="signup-name">Full Name</label>
+              <input
+                id="signup-name"
+                class="text-input"
+                type="text"
+                maxlength="50"
+                autocomplete="name"
+                placeholder="e.g., Sijan Koirala"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label">Role</label>
+              <div id="signup-role-chips" class="chip-grid" role="radiogroup" aria-label="Account Role">
+                <button type="button" class="chip active" data-signup-role="student">Student</button>
+                <button type="button" class="chip" data-signup-role="teacher">Teacher</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-sem">Semester</label>
+              <select id="signup-sem" class="text-input select-input" aria-label="Select Semester">
+                <option value="1st Semester">1st Semester</option>
+                <option value="2nd Semester">2nd Semester</option>
+                <option value="3rd Semester" selected>3rd Semester</option>
+                <option value="4th Semester">4th Semester</option>
+                <option value="5th Semester">5th Semester</option>
+                <option value="6th Semester">6th Semester</option>
+                <option value="7th Semester">7th Semester</option>
+                <option value="8th Semester">8th Semester</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-email">Email</label>
+              <input
+                id="signup-email"
+                class="text-input"
+                type="email"
+                autocomplete="email"
+                placeholder="you@campus.edu"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="signup-password">Password</label>
+              <div class="input-wrap">
+                <input
+                  id="signup-password"
+                  class="text-input has-icon"
+                  type="password"
+                  minlength="6"
+                  autocomplete="new-password"
+                  placeholder="At least 6 characters"
+                  required
+                />
+                <button
+                  class="password-toggle"
+                  type="button"
+                  data-toggle-target="signup-password"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  Show
+                </button>
+              </div>
+            </div>
+
+            <button id="signup-submit-btn" class="btn-primary btn-large" type="submit">
+              Create Account
+            </button>
+          </form>
+
+          <!-- Forgot Password Form -->
+          <form id="reset-form" class="auth-form hidden" novalidate>
+            <div class="reset-header">
+              <h2 class="card-title">Reset Password</h2>
+              <p class="reset-subtitle">
+                Enter your account email and we'll send you a password reset link.
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="reset-email">Email</label>
+              <input
+                id="reset-email"
+                class="text-input"
+                type="email"
+                autocomplete="email"
+                placeholder="you@campus.edu"
+                required
+              />
+            </div>
+
+            <button id="reset-submit-btn" class="btn-primary btn-large" type="submit">
+              Send Reset Link
+            </button>
+
+            <button id="back-to-signin-btn" class="btn-text auth-back-btn" type="button">
+              Back to Sign In
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- AUTHENTICATED WORKSPACE -->
+      <div id="authenticated-area" class="authenticated-area hidden">
+        <!-- Notification Permission Pill -->
+        <section id="push-banner" class="push-banner" aria-live="polite">
+          <div class="push-banner-info">
+            <span id="push-dot" class="status-dot"></span>
+            <span id="push-status-text" class="push-status-text">Checking notification permissions…</span>
+          </div>
+          <button id="enable-push-btn" class="btn-pill hidden" type="button">Enable Alerts</button>
+        </section>
+
+        <!-- STUDENT VIEW -->
+        <section id="student-view" class="view-panel" aria-label="Student View">
+          <!-- Waiting State -->
+          <div id="student-idle-card" class="card empty-card">
+            <div class="empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+            </div>
+            <h2 class="card-title">No Active Class</h2>
+            <p class="card-subtitle">
+              You're all caught up. When a teacher enters class, an alert and live status card will appear here.
+            </p>
+          </div>
+
+          <!-- Live Class State -->
+          <div id="student-live-card" class="card live-card hidden">
+            <div class="card-top-row">
+              <span class="live-pill">
+                <span class="live-dot"></span>
+                Class Started
+              </span>
+              <span id="student-elapsed" class="elapsed-label">Just now</span>
+            </div>
+
+            <div class="subject-block">
+              <div class="subject-sem-row">
+                <span id="student-sem-pill" class="sem-badge hidden">3rd Semester</span>
+              </div>
+              <h2 id="student-subject" class="subject-heading">—</h2>
+              <p id="student-teacher-name" class="teacher-caption hidden"></p>
+            </div>
+
+            <div id="student-note-wrap" class="note-box hidden">
+              <span class="note-label">Teacher's Note</span>
+              <p id="student-note" class="note-text"></p>
+            </div>
+
+            <div class="meta-row">
+              <div class="meta-item">
+                <span class="meta-label">Started</span>
+                <span id="student-start-time" class="meta-value">—</span>
+              </div>
+              <div class="meta-item">
+                <span class="meta-label">On Their Way</span>
+                <span id="student-seen-count" class="meta-value">0</span>
+              </div>
+            </div>
+
+            <button id="ack-btn" class="btn-primary btn-large" type="button">
+              On My Way / Seen
+            </button>
+          </div>
+
+          <!-- STUDENT NOTES & PDFs (Only visible in Student View) -->
+          <div id="student-notes-section" class="card notes-feed-card">
+            <div class="attendance-header">
+              <div>
+                <h2 class="card-title">Notes &amp; PDFs</h2>
+                <p class="attendance-subtext">Shared by teachers for students</p>
+              </div>
+              <span id="student-notes-count" class="present-pill">0</span>
+            </div>
+
+            <div id="student-notes-chips" class="chip-grid" role="radiogroup" aria-label="Filter Notes by Subject">
+              <button type="button" class="chip active" data-notes-filter="All">All</button>
+              <button type="button" class="chip" data-notes-filter="Principles of Management">Principles of Management</button>
+              <button type="button" class="chip" data-notes-filter="Database Management System">Database Management System</button>
+              <button type="button" class="chip" data-notes-filter="Operating Systems">Operating Systems</button>
+              <button type="button" class="chip" data-notes-filter="Data Structures and Algorithm">Data Structures and Algorithm</button>
+              <button type="button" class="chip" data-notes-filter="Numerical Methods">Numerical Methods</button>
+            </div>
+
+            <div id="student-notes-list" class="notes-feed-list"></div>
+            <p id="student-notes-empty" class="attendance-empty">
+              No notes or PDFs shared yet.
+            </p>
+          </div>
+        </section>
+
+        <!-- TEACHER VIEW -->
+        <section id="teacher-view" class="view-panel hidden" aria-label="Teacher View">
+          <div class="sem-bar">
+            <label class="sem-bar-label" for="teacher-sem-select">Semester</label>
+            <select id="teacher-sem-select" class="sem-select" aria-label="Change Active Semester">
+              <option value="1st Semester">1st Semester</option>
+              <option value="2nd Semester">2nd Semester</option>
+              <option value="3rd Semester" selected>3rd Semester</option>
+              <option value="4th Semester">4th Semester</option>
+              <option value="5th Semester">5th Semester</option>
+              <option value="6th Semester">6th Semester</option>
+              <option value="7th Semester">7th Semester</option>
+              <option value="8th Semester">8th Semester</option>
+            </select>
+          </div>
+
+          <div id="teacher-subnav" class="segmented-control segmented-control-3 teacher-subnav" role="tablist" aria-label="Teacher Mode">
+            <button
+              id="teacher-tab-class-btn"
+              class="segment-btn active"
+              role="tab"
+              aria-selected="true"
+              type="button"
+            >
+              Class
+            </button>
+            <button
+              id="teacher-tab-attendance-btn"
+              class="segment-btn"
+              role="tab"
+              aria-selected="false"
+              type="button"
+            >
+              Attendance
+            </button>
+            <button
+              id="teacher-tab-notes-btn"
+              class="segment-btn"
+              role="tab"
+              aria-selected="false"
+              type="button"
+            >
+              Notes &amp; PDFs
+            </button>
+          </div>
+
+          <div id="teacher-class-panel" class="teacher-panel">
+            <!-- Start Class Form -->
+            <form id="teacher-setup-card" class="card" novalidate>
+              <div class="field-group">
+                <div class="attendance-header">
+                  <label class="field-label">Select Subject</label>
+                  <button id="edit-subjects-btn" class="btn-pill btn-pill-neutral" type="button">
+                    Edit Subjects
+                  </button>
+                </div>
+
+                <div id="edit-subjects-box" class="edit-subjects-box hidden">
+                  <div id="edit-subjects-inputs" class="edit-subjects-inputs"></div>
+                  <div class="edit-subjects-actions">
+                    <button id="save-subjects-btn" class="btn-pill" type="button">Save Names</button>
+                    <button id="reset-subjects-btn" class="btn-pill btn-pill-neutral" type="button">Reset Default</button>
+                    <button id="cancel-subjects-btn" class="btn-pill btn-pill-neutral" type="button">Cancel</button>
+                  </div>
+                </div>
+
+                <div id="subject-chips" class="chip-grid" role="radiogroup" aria-label="Subjects">
+                  <button type="button" class="chip active" data-subject="Principles of Management">Principles of Management</button>
+                  <button type="button" class="chip" data-subject="Database Management System">Database Management System</button>
+                  <button type="button" class="chip" data-subject="Operating Systems">Operating Systems</button>
+                  <button type="button" class="chip" data-subject="Data Structures and Algorithm">Data Structures and Algorithm</button>
+                  <button type="button" class="chip" data-subject="Numerical Methods">Numerical Methods</button>
+                  <button type="button" class="chip" data-subject="Custom">Other…</button>
+                </div>
+              </div>
+
+              <div id="custom-subject-wrap" class="field-group hidden">
+                <label class="field-label" for="custom-subject-input">Custom Subject</label>
+                <input
+                  id="custom-subject-input"
+                  class="text-input"
+                  type="text"
+                  maxlength="60"
+                  placeholder="e.g., Software Engineering"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="teacher-note-input">
+                  Note or Room Number <span class="optional-tag">(optional)</span>
+                </label>
+                <input
+                  id="teacher-note-input"
+                  class="text-input"
+                  type="text"
+                  maxlength="120"
+                  placeholder="e.g., Room 302 · Bring lab sheet"
+                  autocomplete="off"
+                />
+                <div id="room-presets" class="preset-row" aria-label="Quick room suggestions">
+                  <button type="button" class="preset-chip" data-room="Room 101">Room 101</button>
+                  <button type="button" class="preset-chip" data-room="Room 202">Room 202</button>
+                  <button type="button" class="preset-chip" data-room="BIT Lab">BIT Lab</button>
+                  <button type="button" class="preset-chip" data-room="Seminar Hall">Seminar Hall</button>
+                </div>
+              </div>
+
+              <button id="start-class-btn" class="btn-primary btn-large" type="submit">
+                Enter Class &amp; Notify Students
+              </button>
+            </form>
+
+            <!-- Active Class Dashboard -->
+            <div id="teacher-live-card" class="card live-card hidden">
+              <div class="card-top-row">
+                <span class="live-pill">
+                  <span class="live-dot"></span>
+                  Live Session
+                </span>
+                <span id="teacher-elapsed" class="elapsed-label">Just now</span>
+              </div>
+
+              <div class="subject-block">
+                <div class="subject-sem-row">
+                  <span id="teacher-live-sem" class="sem-badge hidden">3rd Semester</span>
+                </div>
+                <h2 id="teacher-live-subject" class="subject-heading">—</h2>
+                <p id="teacher-live-note" class="live-note hidden"></p>
+                <p class="start-caption">Started at <span id="teacher-start-time">—</span></p>
+              </div>
+
+              <!-- Live Seen / Attendance Counter -->
+              <div class="counter-box">
+                <span id="teacher-seen-count" class="counter-number">0</span>
+                <span class="counter-label">Students Seen / Present</span>
+              </div>
+
+              <!-- Live Subject Attendance Roster -->
+              <div id="teacher-attendance-box" class="attendance-box">
+                <div class="attendance-header">
+                  <span class="note-label">Subject Attendance</span>
+                  <span id="teacher-present-pill" class="present-pill">0 Present</span>
+                </div>
+                <div id="teacher-attendance-list" class="attendance-list"></div>
+                <p id="teacher-attendance-empty" class="attendance-empty">
+                  Waiting for students to confirm attendance…
+                </p>
+                <form id="manual-attendance-form" class="manual-attendance-form" novalidate>
+                  <input
+                    id="manual-student-input"
+                    class="text-input manual-input"
+                    type="text"
+                    maxlength="50"
+                    placeholder="Mark student present by name…"
+                    autocomplete="off"
+                  />
+                  <button id="manual-add-btn" class="btn-pill" type="submit">Mark Present</button>
+                </form>
+              </div>
+
+              <button id="end-class-btn" class="btn-danger btn-large" type="button">
+                End Class
+              </button>
+            </div>
+          </div>
+
+          <!-- SUBJECT ATTENDANCE PANEL -->
+          <div id="teacher-attendance-panel" class="card attendance-panel hidden">
+            <div class="attendance-panel-header">
+              <h2 class="card-title">Subject Attendance</h2>
+              <p class="attendance-subtext">Mark Present or Absent for up to 30 students in each subject.</p>
+            </div>
+
+            <div id="attendance-subject-chips" class="chip-grid" role="radiogroup" aria-label="Select Subject for Attendance">
+              <button type="button" class="chip active" data-filter-subject="Principles of Management">Principles of Management</button>
+              <button type="button" class="chip" data-filter-subject="Database Management System">Database Management System</button>
+              <button type="button" class="chip" data-filter-subject="Operating Systems">Operating Systems</button>
+              <button type="button" class="chip" data-filter-subject="Data Structures and Algorithm">Data Structures and Algorithm</button>
+              <button type="button" class="chip" data-filter-subject="Numerical Methods">Numerical Methods</button>
+              <button type="button" class="chip" data-filter-subject="All">All Records</button>
+            </div>
+
+            <!-- 30-Student Subject Roster Sheet -->
+            <div id="roster-sheet-section" class="roster-sheet-section">
+              <div class="attendance-header">
+                <span id="roster-subject-title" class="note-label">Principles of Management · Roll Call</span>
+                <span id="roster-count-badge" class="present-pill">30 / 30 Students</span>
+              </div>
+
+              <div class="roster-stats-row">
+                <div class="meta-item stat-present">
+                  <span class="meta-label">Present</span>
+                  <span id="roster-present-count" class="meta-value">0</span>
+                </div>
+                <div class="meta-item stat-absent">
+                  <span class="meta-label">Absent</span>
+                  <span id="roster-absent-count" class="meta-value">0</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Unmarked</span>
+                  <span id="roster-unmarked-count" class="meta-value">30</span>
+                </div>
+              </div>
+
+              <div class="roster-toolbar">
+                <button id="mark-all-present-btn" class="preset-chip" type="button">All Present</button>
+                <button id="mark-all-absent-btn" class="preset-chip" type="button">All Absent</button>
+                <button id="clear-marks-btn" class="preset-chip" type="button">Clear Marks</button>
+              </div>
+
+              <div id="roster-list" class="roster-list" aria-label="Student Attendance List"></div>
+
+              <form id="add-roster-form" class="manual-attendance-form" novalidate>
+                <input
+                  id="add-roster-name"
+                  class="text-input manual-input"
+                  type="text"
+                  maxlength="45"
+                  placeholder="Add student (max 30)…"
+                  autocomplete="off"
+                />
+                <button id="add-roster-btn" class="btn-pill" type="submit">Add</button>
+              </form>
+
+              <button id="save-attendance-btn" class="btn-primary btn-large" type="button">
+                Save Attendance
+              </button>
+            </div>
+
+            <!-- Saved Attendance Records -->
+            <div id="subject-records-section" class="subject-records-section">
+              <div class="attendance-header">
+                <span class="note-label">Saved Records</span>
+              </div>
+
+              <div class="meta-row">
+                <div class="meta-item">
+                  <span class="meta-label">Classes Held</span>
+                  <span id="att-total-sessions" class="meta-value">0</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-label">Total Present</span>
+                  <span id="att-total-present" class="meta-value">0</span>
+                </div>
+              </div>
+
+              <div id="subject-attendance-list" class="subject-attendance-list"></div>
+              <p id="subject-attendance-empty" class="attendance-empty">
+                No saved attendance records for this subject yet.
+              </p>
+            </div>
+          </div>
+
+          <!-- TEACHER SHARE NOTES & PDFs PANEL -->
+          <div id="teacher-notes-panel" class="card notes-panel hidden">
+            <div class="attendance-panel-header">
+              <h2 class="card-title">Share Notes &amp; PDFs</h2>
+              <p class="attendance-subtext">Notes and PDF files published here are shown only to students.</p>
+            </div>
+
+            <form id="share-note-form" class="auth-form" novalidate>
+              <div class="field-group">
+                <label class="field-label">Subject</label>
+                <div id="note-subject-chips" class="chip-grid" role="radiogroup" aria-label="Note Subject">
+                  <button type="button" class="chip active" data-note-subject="Principles of Management">Principles of Management</button>
+                  <button type="button" class="chip" data-note-subject="Database Management System">Database Management System</button>
+                  <button type="button" class="chip" data-note-subject="Operating Systems">Operating Systems</button>
+                  <button type="button" class="chip" data-note-subject="Data Structures and Algorithm">Data Structures and Algorithm</button>
+                  <button type="button" class="chip" data-note-subject="Numerical Methods">Numerical Methods</button>
+                  <button type="button" class="chip" data-note-subject="General">General</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="note-title-input">Title</label>
+                <input
+                  id="note-title-input"
+                  class="text-input"
+                  type="text"
+                  maxlength="80"
+                  placeholder="e.g., Unit 2 Lecture Notes"
+                  autocomplete="off"
+                />
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="note-body-input">
+                  Note <span class="optional-tag">(optional if PDF attached)</span>
+                </label>
+                <textarea
+                  id="note-body-input"
+                  class="text-input text-area"
+                  rows="3"
+                  maxlength="1000"
+                  placeholder="Write summary, assignment instructions, or key points for students…"
+                ></textarea>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="note-pdf-input">
+                  Attach PDF <span class="optional-tag">(optional)</span>
+                </label>
+                <label class="pdf-picker" for="note-pdf-input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                    <line x1="12" y1="18" x2="12" y2="12" />
+                    <polyline points="9 15 12 12 15 15" />
+                  </svg>
+                  <span>Choose PDF file</span>
+                  <input id="note-pdf-input" class="sr-only" type="file" accept="application/pdf,.pdf" />
+                </label>
+
+                <div id="note-pdf-preview" class="pdf-preview hidden">
+                  <span id="note-pdf-name" class="pdf-preview-name">document.pdf</span>
+                  <button id="note-pdf-clear" class="roster-remove-btn" type="button" aria-label="Remove PDF">×</button>
+                </div>
+
+                <input
+                  id="note-pdf-url"
+                  class="text-input"
+                  type="url"
+                  placeholder="Or paste PDF link (optional)"
+                  autocomplete="off"
+                />
+              </div>
+
+              <button id="publish-note-btn" class="btn-primary btn-large" type="submit">
+                Send Note &amp; PDF to Students
+              </button>
+            </form>
+
+            <div class="subject-records-section">
+              <div class="attendance-header">
+                <span class="note-label">Published by Teachers</span>
+              </div>
+              <div id="teacher-notes-list" class="notes-feed-list"></div>
+              <p id="teacher-notes-empty" class="attendance-empty">No notes published yet.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- RECENT CLASSES HISTORY -->
+        <section id="history-section" class="history-section hidden" aria-label="Recent Classes">
+          <div class="section-header">
+            <h3 class="section-title">Recent Classes</h3>
+          </div>
+          <div id="history-list" class="card history-card"></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="app-footer">
+      <button id="install-app-btn" class="btn-text hidden" type="button">
+        Add Degree Campus Notify to Home Screen
+      </button>
+      <p class="footer-credit">
+        Made by <strong>Sijan Koirala</strong> · BIT Student of Degree Campus
+      </p>
+    </footer>
+  </div>
+
+  <!-- Floating Apple-style Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
