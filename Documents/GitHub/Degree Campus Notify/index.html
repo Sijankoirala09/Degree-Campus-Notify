@@ -134,6 +134,23 @@
 
           <div id="auth-feedback" class="auth-feedback hidden" role="alert"></div>
 
+          <!-- Verified Google Sign-In (Guarantees real Google-registered @gmail.com) -->
+          <div id="google-auth-section" class="google-auth-section">
+            <button id="google-signin-btn" class="btn-google btn-large" type="button">
+              <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+            <p class="field-hint google-hint">Recommended — verifies your Gmail is officially registered with Google.</p>
+            <div class="auth-divider" aria-hidden="true">
+              <span>or use Gmail &amp; password</span>
+            </div>
+          </div>
+
           <!-- Sign In Form -->
           <form id="signin-form" class="auth-form" novalidate>
             <div class="field-group">
@@ -234,7 +251,7 @@
                 placeholder="yourname@gmail.com"
                 required
               />
-              <span class="field-hint">Only original, verified @gmail.com accounts are allowed (no + aliases).</span>
+              <span class="field-hint">Only real, verified @gmail.com accounts are allowed (no + aliases, example, or invalid emails).</span>
             </div>
 
             <div class="field-group">
@@ -266,12 +283,12 @@
             </button>
           </form>
 
-          <!-- Forgot Password Form -->
+          <!-- Forgot Password Form (Step 1: Request Reset Link & Code) -->
           <form id="reset-form" class="auth-form hidden" novalidate>
             <div class="reset-header">
               <h2 class="card-title">Reset Password</h2>
               <p class="reset-subtitle">
-                Enter your account email and we'll send you a password reset link.
+                Enter your registered @gmail.com address. We'll send a reset link and code to your Gmail inbox.
               </p>
             </div>
 
@@ -291,11 +308,174 @@
             </div>
 
             <button id="reset-submit-btn" class="btn-primary btn-large" type="submit">
-              Send Reset Link
+              Send Reset Link &amp; Code
+            </button>
+
+            <button id="have-reset-code-btn" class="btn-link btn-link-center" type="button">
+              I already have a reset code or link
             </button>
 
             <button id="back-to-signin-btn" class="btn-text auth-back-btn" type="button">
               Back to Sign In
+            </button>
+          </form>
+
+          <!-- Forgot Password Form (Step 2: Enter Reset Code or Link) -->
+          <form id="reset-code-form" class="auth-form hidden" novalidate>
+            <div class="reset-header">
+              <h2 class="card-title">Enter Reset Code</h2>
+              <p class="reset-subtitle">
+                Open your Gmail inbox (or spam folder). You can click the reset link directly, <strong>or</strong> paste the reset link / code here.
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="reset-code-input">Reset Code or Link from Gmail</label>
+              <input
+                id="reset-code-input"
+                class="text-input"
+                type="text"
+                autocapitalize="none"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="Paste reset code or full link"
+                required
+              />
+              <span class="field-hint">Tip: If you copied the link from your email, paste the whole link — we'll extract the code automatically.</span>
+            </div>
+
+            <button id="verify-reset-code-btn" class="btn-primary btn-large" type="submit">
+              Verify Code
+            </button>
+
+            <button id="resend-reset-btn" class="btn-secondary btn-large" type="button">
+              Resend Reset Email
+            </button>
+
+            <button id="reset-code-back-btn" class="btn-text auth-back-btn" type="button">
+              Back to Sign In
+            </button>
+          </form>
+
+          <!-- Forgot Password Form (Step 3: Set New Password) -->
+          <form id="reset-new-password-form" class="auth-form hidden" novalidate>
+            <div class="reset-header">
+              <h2 class="card-title">Set New Password</h2>
+              <p class="reset-subtitle">
+                Reset code verified for
+                <strong id="reset-verified-email" class="verify-email-highlight">yourname@gmail.com</strong>.
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="reset-new-password">New Password</label>
+              <div class="input-wrap">
+                <input
+                  id="reset-new-password"
+                  class="text-input has-icon"
+                  type="password"
+                  minlength="6"
+                  autocomplete="new-password"
+                  placeholder="At least 6 characters"
+                  required
+                />
+                <button
+                  class="password-toggle"
+                  type="button"
+                  data-toggle-target="reset-new-password"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  Show
+                </button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="reset-confirm-password">Confirm New Password</label>
+              <div class="input-wrap">
+                <input
+                  id="reset-confirm-password"
+                  class="text-input has-icon"
+                  type="password"
+                  minlength="6"
+                  autocomplete="new-password"
+                  placeholder="Re-enter new password"
+                  required
+                />
+                <button
+                  class="password-toggle"
+                  type="button"
+                  data-toggle-target="reset-confirm-password"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  Show
+                </button>
+              </div>
+            </div>
+
+            <button id="confirm-new-password-btn" class="btn-primary btn-large" type="submit">
+              Update Password
+            </button>
+
+            <button id="reset-password-cancel-btn" class="btn-text auth-back-btn" type="button">
+              Back to Sign In
+            </button>
+          </form>
+
+          <!-- Complete Profile Panel (First-time Google Sign-In) -->
+          <form id="complete-profile-form" class="auth-form hidden" novalidate>
+            <div class="reset-header">
+              <h2 class="card-title">Complete Your Profile</h2>
+              <p class="reset-subtitle">
+                Google verified
+                <strong id="complete-profile-email" class="verify-email-highlight">yourname@gmail.com</strong>.
+                Choose your campus role and semester to continue.
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="complete-profile-name">Full Name</label>
+              <input
+                id="complete-profile-name"
+                class="text-input"
+                type="text"
+                maxlength="50"
+                autocomplete="name"
+                placeholder="Your full name"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label">Role</label>
+              <div id="complete-role-chips" class="chip-grid" role="radiogroup" aria-label="Account Role">
+                <button type="button" class="chip active" data-complete-role="student">Student</button>
+                <button type="button" class="chip" data-complete-role="teacher">Teacher</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="complete-profile-sem">Semester</label>
+              <select id="complete-profile-sem" class="text-input select-input" aria-label="Select Semester">
+                <option value="1st Semester">1st Semester</option>
+                <option value="2nd Semester">2nd Semester</option>
+                <option value="3rd Semester" selected>3rd Semester</option>
+                <option value="4th Semester">4th Semester</option>
+                <option value="5th Semester">5th Semester</option>
+                <option value="6th Semester">6th Semester</option>
+                <option value="7th Semester">7th Semester</option>
+                <option value="8th Semester">8th Semester</option>
+              </select>
+            </div>
+
+            <button id="complete-profile-submit-btn" class="btn-primary btn-large" type="submit">
+              Continue to App
+            </button>
+
+            <button id="complete-profile-signout-btn" class="btn-text auth-back-btn" type="button">
+              Use a different Gmail
             </button>
           </form>
 

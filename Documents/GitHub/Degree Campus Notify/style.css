@@ -636,6 +636,61 @@ button {
   word-break: break-all;
 }
 
+/* Google Sign-In Section & Divider */
+.google-auth-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn-google {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.btn-google:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--surface-secondary);
+}
+
+.google-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.google-hint {
+  text-align: center;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 2px;
+  color: var(--text-tertiary);
+  font-size: 0.76rem;
+  font-weight: 550;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.btn-link-center {
+  align-self: center;
+}
+
 /* Student Empty Card */
 .empty-card {
   align-items: center;

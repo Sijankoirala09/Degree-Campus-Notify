@@ -10,10 +10,19 @@ import {
 import {
   getAuth,
   onAuthStateChanged,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  getAdditionalUserInfo,
+  deleteUser,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+  applyActionCode,
   updateProfile,
   signOut
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
@@ -114,6 +123,8 @@ const dom = {
   tabSigninBtn: document.getElementById("tab-signin-btn"),
   tabSignupBtn: document.getElementById("tab-signup-btn"),
   authFeedback: document.getElementById("auth-feedback"),
+  googleAuthSection: document.getElementById("google-auth-section"),
+  googleSigninBtn: document.getElementById("google-signin-btn"),
 
   signinForm: document.getElementById("signin-form"),
   signinEmail: document.getElementById("signin-email"),
@@ -132,7 +143,29 @@ const dom = {
   resetForm: document.getElementById("reset-form"),
   resetEmail: document.getElementById("reset-email"),
   resetSubmitBtn: document.getElementById("reset-submit-btn"),
+  haveResetCodeBtn: document.getElementById("have-reset-code-btn"),
   backToSigninBtn: document.getElementById("back-to-signin-btn"),
+
+  resetCodeForm: document.getElementById("reset-code-form"),
+  resetCodeInput: document.getElementById("reset-code-input"),
+  verifyResetCodeBtn: document.getElementById("verify-reset-code-btn"),
+  resendResetBtn: document.getElementById("resend-reset-btn"),
+  resetCodeBackBtn: document.getElementById("reset-code-back-btn"),
+
+  resetNewPasswordForm: document.getElementById("reset-new-password-form"),
+  resetVerifiedEmail: document.getElementById("reset-verified-email"),
+  resetNewPassword: document.getElementById("reset-new-password"),
+  resetConfirmPassword: document.getElementById("reset-confirm-password"),
+  confirmNewPasswordBtn: document.getElementById("confirm-new-password-btn"),
+  resetPasswordCancelBtn: document.getElementById("reset-password-cancel-btn"),
+
+  completeProfileForm: document.getElementById("complete-profile-form"),
+  completeProfileEmail: document.getElementById("complete-profile-email"),
+  completeProfileName: document.getElementById("complete-profile-name"),
+  completeRoleChips: document.getElementById("complete-role-chips"),
+  completeProfileSem: document.getElementById("complete-profile-sem"),
+  completeProfileSubmitBtn: document.getElementById("complete-profile-submit-btn"),
+  completeProfileSignoutBtn: document.getElementById("complete-profile-signout-btn"),
 
   verifyEmailPanel: document.getElementById("verify-email-panel"),
   verifyEmailAddress: document.getElementById("verify-email-address"),
@@ -242,9 +275,15 @@ const dom = {
 const state = {
   theme: getInitialTheme(),
   user: null,
-  authScreen: "signin", // "signin" | "signup" | "reset" | "verify"
+  authScreen: "signin", // "signin" | "signup" | "reset" | "reset-code" | "reset-password" | "verify" | "complete-profile"
   isSendingVerification: false,
+  isHandlingGoogleAuth: false,
   pendingProfile: null,
+  pendingGoogleUser: null,
+  completeProfileRole: "student",
+  resetEmailAddress: "",
+  pendingResetCode: "",
+  pendingResetEmail: "",
   signupRole: "student",
   role: localStorage.getItem(STORAGE_KEYS.role) === "teacher" ? "teacher" : "student",
   semester: localStorage.getItem(STORAGE_KEYS.semester) || "3rd Semester",
@@ -356,6 +395,7 @@ function bindEvents() {
   dom.themeDarkBtn.addEventListener("click", () => applyTheme("dark"));
 
   // Auth navigation & forms
+  dom.googleSigninBtn.addEventListener("click", handleGoogleSignIn);
   dom.tabSigninBtn.addEventListener("click", () => setAuthScreen("signin", { focus: true }));
   dom.tabSignupBtn.addEventListener("click", () => setAuthScreen("signup", { focus: true }));
   dom.forgotPasswordBtn.addEventListener("click", () => {
@@ -364,13 +404,36 @@ function bindEvents() {
     }
     setAuthScreen("reset", { focus: true });
   });
-  dom.backToSigninBtn.addEventListener("click", () => setAuthScreen("signin", { focus: true }));
+  dom.haveResetCodeBtn.addEventListener("click", () => {
+    if (dom.resetEmail.value.trim()) {
+      state.resetEmailAddress = dom.resetEmail.value.trim().toLowerCase();
+    }
+    setAuthScreen("reset-code", { focus: true });
+  });
+  dom.backToSigninBtn.addEventListener("click", () => {
+    clearResetFlowState();
+    setAuthScreen("signin", { focus: true });
+  });
+  dom.resetCodeBackBtn.addEventListener("click", () => {
+    clearResetFlowState();
+    setAuthScreen("signin", { focus: true });
+  });
+  dom.resetPasswordCancelBtn.addEventListener("click", () => {
+    clearResetFlowState();
+    setAuthScreen("signin", { focus: true });
+  });
   dom.signupRoleChips.addEventListener("click", handleSignupRoleClick);
+  dom.completeRoleChips.addEventListener("click", handleCompleteRoleClick);
   dom.authView.addEventListener("click", handlePasswordToggleClick);
 
   dom.signinForm.addEventListener("submit", handleSignIn);
   dom.signupForm.addEventListener("submit", handleSignUp);
   dom.resetForm.addEventListener("submit", handleResetPassword);
+  dom.resetCodeForm.addEventListener("submit", handleVerifyResetCode);
+  dom.resendResetBtn.addEventListener("click", handleResendResetEmail);
+  dom.resetNewPasswordForm.addEventListener("submit", handleConfirmNewPassword);
+  dom.completeProfileForm.addEventListener("submit", handleCompleteProfileSubmit);
+  dom.completeProfileSignoutBtn.addEventListener("click", handleSignOut);
   dom.checkVerifiedBtn.addEventListener("click", handleCheckVerified);
   dom.resendVerificationBtn.addEventListener("click", handleResendVerification);
   dom.verifySignoutBtn.addEventListener("click", handleSignOut);
@@ -507,9 +570,14 @@ function setAuthScreen(screen, { focus = false, preserveFeedback = false } = {})
   const isSignin = screen === "signin";
   const isSignup = screen === "signup";
   const isReset = screen === "reset";
+  const isResetCode = screen === "reset-code";
+  const isResetPassword = screen === "reset-password";
   const isVerify = screen === "verify";
+  const isCompleteProfile = screen === "complete-profile";
+  const showPrimaryTabs = isSignin || isSignup;
 
-  dom.authTabs.classList.toggle("hidden", isReset || isVerify);
+  dom.authTabs.classList.toggle("hidden", !showPrimaryTabs);
+  dom.googleAuthSection.classList.toggle("hidden", !showPrimaryTabs);
   dom.tabSigninBtn.classList.toggle("active", isSignin);
   dom.tabSigninBtn.setAttribute("aria-selected", String(isSignin));
   dom.tabSignupBtn.classList.toggle("active", isSignup);
@@ -518,13 +586,28 @@ function setAuthScreen(screen, { focus = false, preserveFeedback = false } = {})
   dom.signinForm.classList.toggle("hidden", !isSignin);
   dom.signupForm.classList.toggle("hidden", !isSignup);
   dom.resetForm.classList.toggle("hidden", !isReset);
+  dom.resetCodeForm.classList.toggle("hidden", !isResetCode);
+  dom.resetNewPasswordForm.classList.toggle("hidden", !isResetPassword);
+  dom.completeProfileForm.classList.toggle("hidden", !isCompleteProfile);
   dom.verifyEmailPanel.classList.toggle("hidden", !isVerify);
 
   if (focus) {
     if (isSignin) dom.signinEmail.focus();
     else if (isSignup) dom.signupName.focus();
     else if (isReset) dom.resetEmail.focus();
+    else if (isResetCode) dom.resetCodeInput.focus();
+    else if (isResetPassword) dom.resetNewPassword.focus();
+    else if (isCompleteProfile) dom.completeProfileName.focus();
   }
+}
+
+function clearResetFlowState() {
+  state.pendingResetCode = "";
+  state.pendingResetEmail = "";
+  state.resetEmailAddress = "";
+  dom.resetCodeInput.value = "";
+  dom.resetNewPassword.value = "";
+  dom.resetConfirmPassword.value = "";
 }
 
 function handlePasswordToggleClick(event) {
@@ -550,6 +633,14 @@ function handleSignupRoleClick(event) {
   state.signupRole = chip.dataset.signupRole === "teacher" ? "teacher" : "student";
 }
 
+function handleCompleteRoleClick(event) {
+  const chip = event.target.closest(".chip");
+  if (!chip) return;
+  dom.completeRoleChips.querySelectorAll(".chip").forEach((el) => el.classList.remove("active"));
+  chip.classList.add("active");
+  state.completeProfileRole = chip.dataset.completeRole === "teacher" ? "teacher" : "student";
+}
+
 function showAuthFeedback(message, type = "error") {
   dom.authFeedback.textContent = message;
   dom.authFeedback.className = `auth-feedback ${type}`;
@@ -559,6 +650,59 @@ function clearAuthFeedback() {
   dom.authFeedback.textContent = "";
   dom.authFeedback.className = "auth-feedback hidden";
 }
+
+const BLOCKED_GMAIL_USERNAMES = new Set([
+  "example",
+  "yourname",
+  "yourmail",
+  "youremail",
+  "myemail",
+  "username",
+  "tester",
+  "testuser",
+  "testmail",
+  "testemail",
+  "testaccount",
+  "demouser",
+  "demoaccount",
+  "fakeuser",
+  "fakemail",
+  "fakeemail",
+  "sampleuser",
+  "sampleemail",
+  "dummyuser",
+  "dummyemail",
+  "tempmail",
+  "tempemail",
+  "noreply",
+  "nobody",
+  "someone",
+  "anyone",
+  "administrator",
+  "abcdef",
+  "abcdefg",
+  "abcdefgh",
+  "abc123",
+  "abcd1234",
+  "qwerty",
+  "qwerty123",
+  "asdfgh",
+  "asdfghjkl",
+  "zxcvbn",
+  "password",
+  "passwd",
+  "changeme",
+  "foobar",
+  "barbaz",
+  "johndoe",
+  "janedoe",
+  "google",
+  "googlemail",
+  "undefined"
+]);
+
+const DUMMY_GMAIL_PREFIX_RE =
+  /^(example|test|testing|fake|demo|sample|dummy|temp|user|yourname|youremail|myemail|email|gmail|placeholder|invalid|admin|guest|noreply)\d*$/;
 
 function validateGmailAddress(rawEmail) {
   const email = String(rawEmail || "").trim().toLowerCase();
@@ -583,7 +727,7 @@ function validateGmailAddress(rawEmail) {
     return {
       ok: false,
       email,
-      message: "Only original @gmail.com accounts are allowed in this app."
+      message: "Only original @gmail.com accounts registered with Google are allowed."
     };
   }
   if (localPart.includes("+")) {
@@ -615,11 +759,246 @@ function validateGmailAddress(rawEmail) {
     };
   }
 
+  if (
+    BLOCKED_GMAIL_USERNAMES.has(strippedLocal) ||
+    DUMMY_GMAIL_PREFIX_RE.test(strippedLocal) ||
+    /^(.)\1+$/.test(strippedLocal) ||
+    /^\d+$/.test(strippedLocal)
+  ) {
+    return {
+      ok: false,
+      email,
+      message: "Example, placeholder, or invalid Gmail addresses are not allowed. Use your real Google @gmail.com account."
+    };
+  }
+
   return {
     ok: true,
     email,
     canonicalEmail: `${strippedLocal}@gmail.com`
   };
+}
+
+function getActionCodeSettings() {
+  if (!window.location || !/^https?:$/i.test(window.location.protocol)) {
+    return null;
+  }
+  return {
+    url: `${window.location.origin}${window.location.pathname}`
+  };
+}
+
+async function sendVerificationWithFallback(user) {
+  const settings = getActionCodeSettings();
+  if (!settings) {
+    await sendEmailVerification(user);
+    return;
+  }
+  try {
+    await sendEmailVerification(user, settings);
+  } catch (err) {
+    if (
+      err?.code === "auth/unauthorized-continue-uri" ||
+      err?.code === "auth/invalid-continue-uri"
+    ) {
+      await sendEmailVerification(user);
+      return;
+    }
+    throw err;
+  }
+}
+
+async function sendPasswordResetWithFallback(email) {
+  const settings = getActionCodeSettings();
+  if (!settings) {
+    await sendPasswordResetEmail(state.auth, email);
+    return;
+  }
+  try {
+    await sendPasswordResetEmail(state.auth, email, settings);
+  } catch (err) {
+    if (
+      err?.code === "auth/unauthorized-continue-uri" ||
+      err?.code === "auth/invalid-continue-uri"
+    ) {
+      await sendPasswordResetEmail(state.auth, email);
+      return;
+    }
+    throw err;
+  }
+}
+
+function extractResetCode(rawValue) {
+  const input = String(rawValue || "").trim();
+  if (!input) return "";
+
+  if (input.includes("oobCode=")) {
+    try {
+      const parsed = new URL(input);
+      const codeFromUrl = parsed.searchParams.get("oobCode");
+      if (codeFromUrl) return codeFromUrl.trim();
+    } catch {
+      const match = input.match(/[?&]oobCode=([^&#\s]+)/i);
+      if (match && match[1]) {
+        try {
+          return decodeURIComponent(match[1]).trim();
+        } catch {
+          return match[1].trim();
+        }
+      }
+    }
+  }
+
+  return input;
+}
+
+async function handleGoogleSignIn() {
+  clearAuthFeedback();
+  if (!ensureFirebaseReady()) return;
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+
+  dom.googleSigninBtn.disabled = true;
+  const labelSpan = dom.googleSigninBtn.querySelector("span");
+  if (labelSpan) labelSpan.textContent = "Opening Google…";
+  state.isHandlingGoogleAuth = true;
+
+  try {
+    const cred = await signInWithPopup(state.auth, provider);
+    await processGoogleCredential(cred);
+  } catch (err) {
+    if (err?.code === "auth/popup-blocked") {
+      showAuthFeedback("Popup blocked — redirecting to Google Sign-In…", "success");
+      try {
+        await signInWithRedirect(state.auth, provider);
+        return;
+      } catch (redirectErr) {
+        showAuthFeedback(formatAuthError(redirectErr));
+      }
+    } else if (err?.code !== "auth/popup-closed-by-user" && err?.code !== "auth/cancelled-popup-request") {
+      showAuthFeedback(formatAuthError(err));
+    }
+  } finally {
+    state.isHandlingGoogleAuth = false;
+    dom.googleSigninBtn.disabled = false;
+    if (labelSpan) labelSpan.textContent = "Continue with Google";
+  }
+}
+
+async function processGoogleCredential(cred) {
+  const firebaseUser = cred?.user;
+  if (!firebaseUser) return;
+
+  const gmailCheck = validateGmailAddress(firebaseUser.email);
+  if (!gmailCheck.ok || !firebaseUser.emailVerified) {
+    const info = getAdditionalUserInfo(cred);
+    if (info?.isNewUser) {
+      await deleteUser(firebaseUser).catch(() => signOut(state.auth).catch(() => {}));
+    } else {
+      await signOut(state.auth).catch(() => {});
+    }
+    state.pendingGoogleUser = null;
+    setAuthScreen("signin", { preserveFeedback: true });
+    showAuthFeedback(
+      gmailCheck.ok
+        ? "This Google account's Gmail address is not verified."
+        : `${gmailCheck.message} Please choose your real @gmail.com account.`
+    );
+    return;
+  }
+
+  let profileExists = true;
+  if (state.db) {
+    try {
+      const snap = await getDoc(doc(state.db, "users", firebaseUser.uid));
+      profileExists = snap.exists();
+    } catch (err) {
+      console.warn("Could not check Google user profile:", err);
+      profileExists = true;
+    }
+  }
+
+  if (!profileExists) {
+    state.pendingGoogleUser = {
+      uid: firebaseUser.uid,
+      email: gmailCheck.email,
+      canonicalEmail: gmailCheck.canonicalEmail,
+      displayName: firebaseUser.displayName || ""
+    };
+    dom.completeProfileEmail.textContent = gmailCheck.email;
+    dom.completeProfileName.value = firebaseUser.displayName || "";
+    dom.completeProfileSem.value = state.semester || "3rd Semester";
+    setAuthScreen("complete-profile", { focus: true });
+    showAuthFeedback("Google verified your Gmail! Choose your role and semester to finish.", "success");
+    return;
+  }
+
+  state.pendingGoogleUser = null;
+  await applySignedInUser({
+    uid: firebaseUser.uid,
+    email: firebaseUser.email,
+    displayName: firebaseUser.displayName,
+    emailVerified: true
+  });
+  showToast("Signed in with Google");
+}
+
+async function handleCompleteProfileSubmit(event) {
+  event.preventDefault();
+  clearAuthFeedback();
+
+  const current = state.auth?.currentUser;
+  const pending = state.pendingGoogleUser;
+  if (!current || !pending || current.uid !== pending.uid) {
+    state.pendingGoogleUser = null;
+    setAuthScreen("signin");
+    return;
+  }
+
+  const name = dom.completeProfileName.value.trim();
+  const role = state.completeProfileRole === "teacher" ? "teacher" : "student";
+  const semester = dom.completeProfileSem.value || "3rd Semester";
+
+  if (!name) {
+    showAuthFeedback("Please enter your full name.");
+    dom.completeProfileName.focus();
+    return;
+  }
+
+  dom.completeProfileSubmitBtn.disabled = true;
+  dom.completeProfileSubmitBtn.textContent = "Saving…";
+
+  try {
+    await updateProfile(current, { displayName: name }).catch(() => {});
+    await setDoc(doc(state.db, "users", current.uid), {
+      uid: current.uid,
+      name,
+      email: pending.email,
+      canonicalEmail: pending.canonicalEmail,
+      role,
+      semester,
+      provider: "google.com",
+      createdAt: serverTimestamp()
+    });
+    state.pendingGoogleUser = null;
+    setSemester(semester, { persist: true });
+    setRole(role, { persist: true });
+    await applySignedInUser({
+      uid: current.uid,
+      email: pending.email,
+      displayName: name,
+      emailVerified: true,
+      role,
+      semester
+    });
+    showToast("Account ready!");
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.completeProfileSubmitBtn.disabled = false;
+    dom.completeProfileSubmitBtn.textContent = "Continue to App";
+  }
 }
 
 function isValidGmail(email) {
@@ -732,7 +1111,7 @@ async function handleSignUp(event) {
       console.warn("Deferred user profile creation until Gmail verification:", profileErr);
     }
 
-    await sendEmailVerification(cred.user);
+    await sendVerificationWithFallback(cred.user);
     setSemester(semester);
     setRole(role);
     dom.signupPassword.value = "";
@@ -798,7 +1177,7 @@ async function handleResendVerification() {
   dom.resendVerificationBtn.textContent = "Sending…";
 
   try {
-    await sendEmailVerification(state.auth.currentUser);
+    await sendVerificationWithFallback(state.auth.currentUser);
     showAuthFeedback(
       `A new verification link was sent to ${state.auth.currentUser.email}. Check your inbox and spam folder.`,
       "success"
@@ -826,19 +1205,184 @@ async function handleResetPassword(event) {
   if (!ensureFirebaseReady()) return;
 
   dom.resetSubmitBtn.disabled = true;
-  dom.resetSubmitBtn.textContent = "Sending Reset Link…";
+  dom.resetSubmitBtn.textContent = "Sending Reset Email…";
 
   try {
-    await sendPasswordResetEmail(state.auth, gmailCheck.email);
+    await sendPasswordResetWithFallback(gmailCheck.email);
+    state.resetEmailAddress = gmailCheck.email;
+    dom.resetCodeInput.value = "";
+    setAuthScreen("reset-code", { focus: true, preserveFeedback: true });
     showAuthFeedback(
-      `Password reset link sent to ${gmailCheck.email}. Check your inbox and spam folder.`,
+      `Reset link & code sent to ${gmailCheck.email}. Open your Gmail inbox (or spam folder) and click the link — or paste the link / code below to reset right here.`,
+      "success"
+    );
+    showToast("Reset email sent");
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.resetSubmitBtn.disabled = false;
+    dom.resetSubmitBtn.textContent = "Send Reset Link & Code";
+  }
+}
+
+async function handleResendResetEmail() {
+  clearAuthFeedback();
+  const targetEmail = state.resetEmailAddress || dom.resetEmail.value.trim().toLowerCase();
+  const gmailCheck = validateGmailAddress(targetEmail);
+  if (!gmailCheck.ok) {
+    setAuthScreen("reset", { focus: true });
+    showAuthFeedback("Enter your registered @gmail.com address to send a reset email.");
+    return;
+  }
+  if (!ensureFirebaseReady()) return;
+
+  dom.resendResetBtn.disabled = true;
+  dom.resendResetBtn.textContent = "Resending…";
+
+  try {
+    await sendPasswordResetWithFallback(gmailCheck.email);
+    state.resetEmailAddress = gmailCheck.email;
+    showAuthFeedback(
+      `A new reset link & code was sent to ${gmailCheck.email}. Check your inbox and spam folder.`,
       "success"
     );
   } catch (err) {
     showAuthFeedback(formatAuthError(err));
   } finally {
-    dom.resetSubmitBtn.disabled = false;
-    dom.resetSubmitBtn.textContent = "Send Reset Link";
+    dom.resendResetBtn.disabled = false;
+    dom.resendResetBtn.textContent = "Resend Reset Email";
+  }
+}
+
+async function handleVerifyResetCode(event) {
+  event.preventDefault();
+  clearAuthFeedback();
+
+  const code = extractResetCode(dom.resetCodeInput.value);
+  if (!code) {
+    showAuthFeedback("Please paste the reset code or full link from your Gmail inbox.");
+    dom.resetCodeInput.focus();
+    return;
+  }
+  if (!ensureFirebaseReady()) return;
+
+  dom.verifyResetCodeBtn.disabled = true;
+  dom.verifyResetCodeBtn.textContent = "Verifying Code…";
+
+  try {
+    const verifiedEmail = await verifyPasswordResetCode(state.auth, code);
+    const gmailCheck = validateGmailAddress(verifiedEmail);
+    if (!gmailCheck.ok) {
+      showAuthFeedback(gmailCheck.message);
+      return;
+    }
+
+    state.pendingResetCode = code;
+    state.pendingResetEmail = gmailCheck.email;
+    dom.resetVerifiedEmail.textContent = gmailCheck.email;
+    dom.resetNewPassword.value = "";
+    dom.resetConfirmPassword.value = "";
+    setAuthScreen("reset-password", { focus: true, preserveFeedback: true });
+    showAuthFeedback("Reset code verified! Enter your new password below.", "success");
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.verifyResetCodeBtn.disabled = false;
+    dom.verifyResetCodeBtn.textContent = "Verify Code";
+  }
+}
+
+async function handleConfirmNewPassword(event) {
+  event.preventDefault();
+  clearAuthFeedback();
+
+  const newPassword = dom.resetNewPassword.value;
+  const confirmPassword = dom.resetConfirmPassword.value;
+
+  if (!state.pendingResetCode) {
+    setAuthScreen("reset", { focus: true });
+    showAuthFeedback("Reset session expired. Please request a new reset link & code.");
+    return;
+  }
+  if (newPassword.length < 6) {
+    showAuthFeedback("New password must be at least 6 characters.");
+    dom.resetNewPassword.focus();
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    showAuthFeedback("Passwords do not match. Please re-enter carefully.");
+    dom.resetConfirmPassword.focus();
+    return;
+  }
+  if (!ensureFirebaseReady()) return;
+
+  dom.confirmNewPasswordBtn.disabled = true;
+  dom.confirmNewPasswordBtn.textContent = "Updating Password…";
+
+  try {
+    const emailForSignin = state.pendingResetEmail;
+    await confirmPasswordReset(state.auth, state.pendingResetCode, newPassword);
+    clearResetFlowState();
+    dom.signinEmail.value = emailForSignin || dom.signinEmail.value;
+    dom.signinPassword.value = "";
+    setAuthScreen("signin", { preserveFeedback: true });
+    showAuthFeedback("Password updated! You can now sign in with your new password.", "success");
+    showToast("Password updated");
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.confirmNewPasswordBtn.disabled = false;
+    dom.confirmNewPasswordBtn.textContent = "Update Password";
+  }
+}
+
+async function handleIncomingEmailAction() {
+  if (!state.auth) return;
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode");
+  const oobCode = params.get("oobCode");
+  if (!mode || !oobCode) return;
+
+  // Remove sensitive action code parameters from the URL bar right away.
+  if (window.history && typeof window.history.replaceState === "function") {
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ""}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+
+  if (mode === "resetPassword") {
+    dom.resetCodeInput.value = oobCode;
+    setAuthScreen("reset-code");
+    try {
+      const verifiedEmail = await verifyPasswordResetCode(state.auth, oobCode);
+      state.pendingResetCode = oobCode;
+      state.pendingResetEmail = String(verifiedEmail || "").trim().toLowerCase();
+      dom.resetVerifiedEmail.textContent = state.pendingResetEmail;
+      setAuthScreen("reset-password", { focus: true, preserveFeedback: true });
+      showAuthFeedback("Reset link verified! Enter your new password below.", "success");
+    } catch (err) {
+      showAuthFeedback(formatAuthError(err));
+    }
+  } else if (mode === "verifyEmail") {
+    try {
+      await applyActionCode(state.auth, oobCode);
+      if (state.auth.currentUser) {
+        await state.auth.currentUser.reload();
+        await state.auth.currentUser.getIdToken(true);
+        await applySignedInUser({
+          uid: state.auth.currentUser.uid,
+          email: state.auth.currentUser.email,
+          displayName: state.auth.currentUser.displayName,
+          emailVerified: state.auth.currentUser.emailVerified
+        });
+      } else {
+        setAuthScreen("signin", { preserveFeedback: true });
+        showAuthFeedback("Gmail verified! You can now sign in.", "success");
+      }
+      showToast("Gmail verified!");
+    } catch (err) {
+      setAuthScreen("signin", { preserveFeedback: true });
+      showAuthFeedback(formatAuthError(err));
+    }
   }
 }
 
@@ -846,6 +1390,8 @@ async function handleSignOut() {
   if (!state.auth) return;
   try {
     state.pendingProfile = null;
+    state.pendingGoogleUser = null;
+    clearResetFlowState();
     await signOut(state.auth);
     setAuthScreen("signin");
     showToast("Signed out");
@@ -870,6 +1416,24 @@ function formatAuthError(err) {
       return "Password should be at least 6 characters.";
     case "auth/too-many-requests":
       return "Too many attempts. Please wait a moment and try again.";
+    case "auth/popup-closed-by-user":
+      return "Google sign-in popup was closed before completing.";
+    case "auth/cancelled-popup-request":
+      return "Google sign-in was cancelled. Please try again.";
+    case "auth/popup-blocked":
+      return "Popup was blocked by your browser. Please allow popups and try again.";
+    case "auth/operation-not-allowed":
+      return "Google Sign-In is not enabled in Firebase Console yet. Enable it under Authentication → Sign-in method → Google.";
+    case "auth/unauthorized-domain":
+      return "This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.";
+    case "auth/account-exists-with-different-credential":
+      return "An account already exists with this Gmail using a different sign-in method. Sign in with your password or use Forgot Password.";
+    case "auth/expired-action-code":
+      return "This reset code or link has expired. Please request a new one.";
+    case "auth/invalid-action-code":
+      return "Invalid or already-used reset code/link. Please check it or request a new one.";
+    case "auth/user-disabled":
+      return "This account has been disabled.";
     default:
       return err?.message || "Authentication failed. Please try again.";
   }
@@ -895,7 +1459,7 @@ async function applySignedInUser(user) {
     dom.roleNav.classList.add("hidden");
     dom.authenticatedArea.classList.add("hidden");
     clearSignedInWorkspace();
-    if (state.authScreen === "verify") {
+    if (state.authScreen === "verify" || state.authScreen === "complete-profile") {
       setAuthScreen("signin");
     }
     return;
@@ -1107,7 +1671,28 @@ async function initFirebaseBackend() {
     dom.modeBadge.classList.remove("hidden");
     dom.modeBadge.classList.add("live");
 
+    // Complete Google Sign-In redirect flow if popup was blocked (before auth listener).
+    try {
+      state.isHandlingGoogleAuth = true;
+      const redirectCred = await getRedirectResult(state.auth);
+      if (redirectCred?.user) {
+        await processGoogleCredential(redirectCred);
+      }
+    } catch (redirectErr) {
+      showAuthFeedback(formatAuthError(redirectErr));
+    } finally {
+      state.isHandlingGoogleAuth = false;
+    }
+
+    // Automatically handle password reset or email verification links opened in-app.
+    await handleIncomingEmailAction();
+
     onAuthStateChanged(state.auth, (firebaseUser) => {
+      if (state.isHandlingGoogleAuth) return;
+      if (state.pendingResetCode) return;
+      if (firebaseUser && state.pendingGoogleUser?.uid === firebaseUser.uid) {
+        return;
+      }
       if (firebaseUser) {
         applySignedInUser({
           uid: firebaseUser.uid,
