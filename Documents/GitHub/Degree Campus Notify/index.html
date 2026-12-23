@@ -134,41 +134,24 @@
 
           <div id="auth-feedback" class="auth-feedback hidden" role="alert"></div>
 
-          <!-- Verified Google Sign-In (Guarantees real Google-registered @gmail.com) -->
-          <div id="google-auth-section" class="google-auth-section">
-            <button id="google-signin-btn" class="btn-google btn-large" type="button">
-              <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-            <p class="field-hint google-hint">Recommended — verifies your Gmail is officially registered with Google.</p>
-            <div class="auth-divider" aria-hidden="true">
-              <span>or use Gmail &amp; password</span>
-            </div>
-          </div>
-
           <!-- Sign In Form -->
           <form id="signin-form" class="auth-form" novalidate>
             <div class="field-group">
-              <label class="field-label" for="signin-email">Gmail Address</label>
+              <label class="field-label" for="signin-email">Gmail Address or Phone Number</label>
               <input
                 id="signin-email"
                 class="text-input"
-                type="email"
-                inputmode="email"
+                type="text"
+                inputmode="text"
                 autocapitalize="none"
                 spellcheck="false"
-                autocomplete="email"
-                placeholder="yourname@gmail.com"
+                autocomplete="username"
+                placeholder="yourname@gmail.com or 98XXXXXXXX"
                 required
               />
             </div>
 
-            <div class="field-group">
+            <div id="signin-password-group" class="field-group">
               <label class="field-label" for="signin-password">Password</label>
               <div class="input-wrap">
                 <input
@@ -239,22 +222,22 @@
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="signup-email">Gmail Address</label>
+              <label class="field-label" for="signup-email">Gmail Address or Phone Number</label>
               <input
                 id="signup-email"
                 class="text-input"
-                type="email"
-                inputmode="email"
+                type="text"
+                inputmode="text"
                 autocapitalize="none"
                 spellcheck="false"
-                autocomplete="email"
-                placeholder="yourname@gmail.com"
+                autocomplete="username"
+                placeholder="yourname@gmail.com or 98XXXXXXXX"
                 required
               />
-              <span class="field-hint">Only real, verified @gmail.com accounts are allowed (no + aliases, example, or invalid emails).</span>
+              <span class="field-hint">Use your real @gmail.com or mobile number (e.g., 98XXXXXXXX or +97798XXXXXXXX).</span>
             </div>
 
-            <div class="field-group">
+            <div id="signup-password-group" class="field-group">
               <label class="field-label" for="signup-password">Password</label>
               <div class="input-wrap">
                 <input
@@ -280,6 +263,63 @@
 
             <button id="signup-submit-btn" class="btn-primary btn-large" type="submit">
               Create Account
+            </button>
+          </form>
+
+          <!-- Verified Google Sign-In (Below Sign In / Create Account) -->
+          <div id="google-auth-section" class="google-auth-section">
+            <div class="auth-divider" aria-hidden="true">
+              <span>or</span>
+            </div>
+            <button id="google-signin-btn" class="btn-google btn-large" type="button">
+              <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+            <p class="field-hint google-hint">Recommended — verifies your Gmail is officially registered with Google.</p>
+          </div>
+
+          <div id="recaptcha-container" class="recaptcha-container"></div>
+
+          <!-- Phone Sign-In Form (Step 2: Enter 6-digit SMS OTP) -->
+          <form id="phone-otp-form" class="auth-form hidden" novalidate>
+            <div class="reset-header">
+              <h2 class="card-title">Enter OTP Code</h2>
+              <p class="reset-subtitle">
+                We sent a 6-digit SMS code to
+                <strong id="phone-otp-target" class="verify-email-highlight">+977</strong>.
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="phone-otp-input">6-Digit Verification Code</label>
+              <input
+                id="phone-otp-input"
+                class="text-input otp-input"
+                type="text"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="6"
+                autocomplete="one-time-code"
+                placeholder="123456"
+                required
+              />
+            </div>
+
+            <button id="verify-otp-btn" class="btn-primary btn-large" type="submit">
+              Verify &amp; Continue
+            </button>
+
+            <button id="resend-otp-btn" class="btn-secondary btn-large" type="button">
+              Resend OTP Code
+            </button>
+
+            <button id="phone-otp-back-btn" class="btn-text auth-back-btn" type="button">
+              Change phone number
             </button>
           </form>
 
@@ -424,15 +464,55 @@
             </button>
           </form>
 
-          <!-- Complete Profile Panel (First-time Google Sign-In) -->
+          <!-- Complete Profile Panel (First-time Sign-In: Student View / Teacher View) -->
           <form id="complete-profile-form" class="auth-form hidden" novalidate>
             <div class="reset-header">
-              <h2 class="card-title">Complete Your Profile</h2>
+              <h2 class="card-title">Choose Your View</h2>
               <p class="reset-subtitle">
-                Google verified
+                Welcome,
                 <strong id="complete-profile-email" class="verify-email-highlight">yourname@gmail.com</strong>.
-                Choose your campus role and semester to continue.
+                Select whether to open as Student or Teacher.
               </p>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label">Continue as</label>
+              <div id="complete-role-chips" class="role-choice-grid" role="radiogroup" aria-label="Select Account View">
+                <button
+                  type="button"
+                  class="role-choice-card active"
+                  data-complete-role="student"
+                  role="radio"
+                  aria-checked="true"
+                >
+                  <span class="role-choice-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                      <path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5" />
+                    </svg>
+                  </span>
+                  <span class="role-choice-title">Student View</span>
+                  <span class="role-choice-desc">Class alerts &amp; notes/PDFs</span>
+                </button>
+                <button
+                  type="button"
+                  class="role-choice-card"
+                  data-complete-role="teacher"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="role-choice-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                      <line x1="9" y1="7" x2="16" y2="7" />
+                      <line x1="9" y1="11" x2="14" y2="11" />
+                    </svg>
+                  </span>
+                  <span class="role-choice-title">Teacher View</span>
+                  <span class="role-choice-desc">Start class, attendance &amp; notes</span>
+                </button>
+              </div>
             </div>
 
             <div class="field-group">
@@ -446,14 +526,6 @@
                 placeholder="Your full name"
                 required
               />
-            </div>
-
-            <div class="field-group">
-              <label class="field-label">Role</label>
-              <div id="complete-role-chips" class="chip-grid" role="radiogroup" aria-label="Account Role">
-                <button type="button" class="chip active" data-complete-role="student">Student</button>
-                <button type="button" class="chip" data-complete-role="teacher">Teacher</button>
-              </div>
             </div>
 
             <div class="field-group">
@@ -471,11 +543,11 @@
             </div>
 
             <button id="complete-profile-submit-btn" class="btn-primary btn-large" type="submit">
-              Continue to App
+              Continue as Student
             </button>
 
             <button id="complete-profile-signout-btn" class="btn-text auth-back-btn" type="button">
-              Use a different Gmail
+              Use a different account
             </button>
           </form>
 

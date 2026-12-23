@@ -11,6 +11,8 @@ import {
   getAuth,
   onAuthStateChanged,
   GoogleAuthProvider,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -125,9 +127,18 @@ const dom = {
   authFeedback: document.getElementById("auth-feedback"),
   googleAuthSection: document.getElementById("google-auth-section"),
   googleSigninBtn: document.getElementById("google-signin-btn"),
+  recaptchaContainer: document.getElementById("recaptcha-container"),
+
+  phoneOtpForm: document.getElementById("phone-otp-form"),
+  phoneOtpTarget: document.getElementById("phone-otp-target"),
+  phoneOtpInput: document.getElementById("phone-otp-input"),
+  verifyOtpBtn: document.getElementById("verify-otp-btn"),
+  resendOtpBtn: document.getElementById("resend-otp-btn"),
+  phoneOtpBackBtn: document.getElementById("phone-otp-back-btn"),
 
   signinForm: document.getElementById("signin-form"),
   signinEmail: document.getElementById("signin-email"),
+  signinPasswordGroup: document.getElementById("signin-password-group"),
   signinPassword: document.getElementById("signin-password"),
   forgotPasswordBtn: document.getElementById("forgot-password-btn"),
   signinSubmitBtn: document.getElementById("signin-submit-btn"),
@@ -137,6 +148,7 @@ const dom = {
   signupRoleChips: document.getElementById("signup-role-chips"),
   signupSem: document.getElementById("signup-sem"),
   signupEmail: document.getElementById("signup-email"),
+  signupPasswordGroup: document.getElementById("signup-password-group"),
   signupPassword: document.getElementById("signup-password"),
   signupSubmitBtn: document.getElementById("signup-submit-btn"),
 
@@ -275,9 +287,15 @@ const dom = {
 const state = {
   theme: getInitialTheme(),
   user: null,
-  authScreen: "signin", // "signin" | "signup" | "reset" | "reset-code" | "reset-password" | "verify" | "complete-profile"
+  authScreen: "signin", // "signin" | "signup" | "phone-otp" | "reset" | "reset-code" | "reset-password" | "verify" | "complete-profile"
   isSendingVerification: false,
   isHandlingGoogleAuth: false,
+  isHandlingPhoneAuth: false,
+  recaptchaVerifier: null,
+  phoneConfirmationResult: null,
+  pendingPhoneNumber: "",
+  phoneReturnScreen: "signin",
+  pendingSignupProfile: null,
   pendingProfile: null,
   pendingGoogleUser: null,
   completeProfileRole: "student",
@@ -396,6 +414,15 @@ function bindEvents() {
 
   // Auth navigation & forms
   dom.googleSigninBtn.addEventListener("click", handleGoogleSignIn);
+  dom.signinEmail.addEventListener("input", syncSigninModeUI);
+  dom.signupEmail.addEventListener("input", syncSignupModeUI);
+  dom.phoneOtpForm.addEventListener("submit", handleVerifyPhoneOtp);
+  dom.resendOtpBtn.addEventListener("click", handleResendPhoneOtp);
+  dom.phoneOtpBackBtn.addEventListener("click", () => {
+    const returnTo = state.phoneReturnScreen || "signin";
+    clearPhoneFlowState();
+    setAuthScreen(returnTo, { focus: true });
+  });
   dom.tabSigninBtn.addEventListener("click", () => setAuthScreen("signin", { focus: true }));
   dom.tabSignupBtn.addEventListener("click", () => setAuthScreen("signup", { focus: true }));
   dom.forgotPasswordBtn.addEventListener("click", () => {
@@ -569,6 +596,7 @@ function setAuthScreen(screen, { focus = false, preserveFeedback = false } = {})
 
   const isSignin = screen === "signin";
   const isSignup = screen === "signup";
+  const isPhoneOtp = screen === "phone-otp";
   const isReset = screen === "reset";
   const isResetCode = screen === "reset-code";
   const isResetPassword = screen === "reset-password";
@@ -585,20 +613,65 @@ function setAuthScreen(screen, { focus = false, preserveFeedback = false } = {})
 
   dom.signinForm.classList.toggle("hidden", !isSignin);
   dom.signupForm.classList.toggle("hidden", !isSignup);
+  dom.phoneOtpForm.classList.toggle("hidden", !isPhoneOtp);
   dom.resetForm.classList.toggle("hidden", !isReset);
   dom.resetCodeForm.classList.toggle("hidden", !isResetCode);
   dom.resetNewPasswordForm.classList.toggle("hidden", !isResetPassword);
   dom.completeProfileForm.classList.toggle("hidden", !isCompleteProfile);
   dom.verifyEmailPanel.classList.toggle("hidden", !isVerify);
 
+  if (isSignin) syncSigninModeUI();
+  if (isSignup) syncSignupModeUI();
+
   if (focus) {
     if (isSignin) dom.signinEmail.focus();
     else if (isSignup) dom.signupName.focus();
+    else if (isPhoneOtp) dom.phoneOtpInput.focus();
     else if (isReset) dom.resetEmail.focus();
     else if (isResetCode) dom.resetCodeInput.focus();
     else if (isResetPassword) dom.resetNewPassword.focus();
     else if (isCompleteProfile) dom.completeProfileName.focus();
   }
+}
+
+function looksLikePhoneInput(rawValue) {
+  const value = String(rawValue || "").trim();
+  if (!value || value.includes("@")) return false;
+  return /^\+?[\d\s\-()]+$/.test(value);
+}
+
+function syncSigninModeUI() {
+  const isPhone = looksLikePhoneInput(dom.signinEmail.value);
+  dom.signinPasswordGroup.classList.toggle("hidden", isPhone);
+  dom.signinSubmitBtn.textContent = isPhone ? "Send OTP Code" : "Sign In";
+}
+
+function syncSignupModeUI() {
+  const isPhone = looksLikePhoneInput(dom.signupEmail.value);
+  dom.signupPasswordGroup.classList.toggle("hidden", isPhone);
+  dom.signupSubmitBtn.textContent = isPhone ? "Send OTP Code" : "Create Account";
+}
+
+function resetRecaptchaVerifier() {
+  if (state.recaptchaVerifier) {
+    try {
+      state.recaptchaVerifier.clear();
+    } catch {
+      // ignore already-cleared verifier
+    }
+    state.recaptchaVerifier = null;
+  }
+  if (dom.recaptchaContainer) {
+    dom.recaptchaContainer.replaceChildren();
+  }
+}
+
+function clearPhoneFlowState() {
+  resetRecaptchaVerifier();
+  state.phoneConfirmationResult = null;
+  state.pendingPhoneNumber = "";
+  state.pendingSignupProfile = null;
+  if (dom.phoneOtpInput) dom.phoneOtpInput.value = "";
 }
 
 function clearResetFlowState() {
@@ -634,11 +707,218 @@ function handleSignupRoleClick(event) {
 }
 
 function handleCompleteRoleClick(event) {
-  const chip = event.target.closest(".chip");
-  if (!chip) return;
-  dom.completeRoleChips.querySelectorAll(".chip").forEach((el) => el.classList.remove("active"));
-  chip.classList.add("active");
-  state.completeProfileRole = chip.dataset.completeRole === "teacher" ? "teacher" : "student";
+  const card = event.target.closest("[data-complete-role]");
+  if (!card) return;
+  const nextRole = card.dataset.completeRole === "teacher" ? "teacher" : "student";
+  setCompleteProfileRole(nextRole);
+}
+
+function setCompleteProfileRole(nextRole) {
+  const role = nextRole === "teacher" ? "teacher" : "student";
+  state.completeProfileRole = role;
+  dom.completeRoleChips.querySelectorAll("[data-complete-role]").forEach((el) => {
+    const isSelected = el.dataset.completeRole === role;
+    el.classList.toggle("active", isSelected);
+    el.setAttribute("aria-checked", String(isSelected));
+  });
+  dom.completeProfileSubmitBtn.textContent =
+    role === "teacher" ? "Continue as Teacher" : "Continue as Student";
+}
+
+function showCompleteProfileScreen({ uid, email, canonicalEmail, phoneNumber, displayName, message }) {
+  const contactLabel = email || phoneNumber || "";
+  state.pendingGoogleUser = {
+    uid,
+    email: email || "",
+    canonicalEmail: canonicalEmail || "",
+    phoneNumber: phoneNumber || "",
+    displayName: displayName || ""
+  };
+  dom.authView.classList.remove("hidden");
+  dom.userBar.classList.add("hidden");
+  dom.roleNav.classList.add("hidden");
+  dom.authenticatedArea.classList.add("hidden");
+  dom.completeProfileEmail.textContent = contactLabel;
+  dom.completeProfileName.value = displayName || "";
+  dom.completeProfileSem.value = state.semester || "3rd Semester";
+  setCompleteProfileRole("student");
+  setAuthScreen("complete-profile", { focus: !displayName });
+  if (message) {
+    showAuthFeedback(message, "success");
+  }
+}
+
+function normalizePhoneNumber(countryCode, rawInput) {
+  const cleaned = String(rawInput || "").replace(/[\s\-()]/g, "");
+  if (!cleaned) {
+    return { ok: false, phone: "", message: "Please enter your mobile number." };
+  }
+
+  let e164 = cleaned;
+  if (!cleaned.startsWith("+")) {
+    if (!/^\d+$/.test(cleaned)) {
+      return { ok: false, phone: "", message: "Please enter a valid phone number using digits only." };
+    }
+    const localDigits = cleaned.replace(/^0+/, "");
+    const prefix = String(countryCode || "+977").trim();
+    e164 = `${prefix}${localDigits}`;
+  }
+
+  if (e164.startsWith("+977")) {
+    if (!/^\+977\d{10}$/.test(e164)) {
+      return {
+        ok: false,
+        phone: e164,
+        message: "Please enter a valid 10-digit Nepal mobile number (e.g., 9812345678)."
+      };
+    }
+    return { ok: true, phone: e164 };
+  }
+
+  if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
+    return {
+      ok: false,
+      phone: e164,
+      message: "Please enter a valid mobile number with country code."
+    };
+  }
+
+  return { ok: true, phone: e164 };
+}
+
+function getOrCreateRecaptcha() {
+  resetRecaptchaVerifier();
+  state.recaptchaVerifier = new RecaptchaVerifier(state.auth, dom.recaptchaContainer, {
+    size: "invisible"
+  });
+  return state.recaptchaVerifier;
+}
+
+async function sendPhoneOtpTo(e164Phone) {
+  const verifier = getOrCreateRecaptcha();
+  const confirmationResult = await signInWithPhoneNumber(state.auth, e164Phone, verifier);
+  state.phoneConfirmationResult = confirmationResult;
+  state.pendingPhoneNumber = e164Phone;
+  dom.phoneOtpTarget.textContent = e164Phone;
+  dom.phoneOtpInput.value = "";
+}
+
+async function handleResendPhoneOtp() {
+  clearAuthFeedback();
+  const target = state.pendingPhoneNumber;
+  if (!target) {
+    setAuthScreen(state.phoneReturnScreen || "signin", { focus: true });
+    return;
+  }
+  if (!ensureFirebaseReady()) return;
+
+  dom.resendOtpBtn.disabled = true;
+  dom.resendOtpBtn.textContent = "Resending OTP…";
+
+  try {
+    await sendPhoneOtpTo(target);
+    showAuthFeedback(`A new 6-digit OTP code was sent to ${target}.`, "success");
+    dom.phoneOtpInput.focus();
+  } catch (err) {
+    resetRecaptchaVerifier();
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    dom.resendOtpBtn.disabled = false;
+    dom.resendOtpBtn.textContent = "Resend OTP Code";
+  }
+}
+
+async function handleVerifyPhoneOtp(event) {
+  event.preventDefault();
+  clearAuthFeedback();
+
+  const code = dom.phoneOtpInput.value.replace(/\D/g, "").trim();
+  if (code.length !== 6) {
+    showAuthFeedback("Please enter the 6-digit OTP code sent to your phone.");
+    dom.phoneOtpInput.focus();
+    return;
+  }
+  if (!state.phoneConfirmationResult) {
+    setAuthScreen(state.phoneReturnScreen || "signin", { focus: true });
+    showAuthFeedback("OTP session expired. Please request a new code.");
+    return;
+  }
+
+  dom.verifyOtpBtn.disabled = true;
+  dom.verifyOtpBtn.textContent = "Verifying…";
+  state.isHandlingPhoneAuth = true;
+
+  try {
+    const signupProfile = state.pendingSignupProfile;
+    const cred = await state.phoneConfirmationResult.confirm(code);
+    const firebaseUser = cred.user;
+    clearPhoneFlowState();
+
+    let profileExists = false;
+    if (state.db) {
+      try {
+        const snap = await getDoc(doc(state.db, "users", firebaseUser.uid));
+        profileExists = snap.exists();
+      } catch (err) {
+        console.warn("Could not check phone user profile:", err);
+      }
+    }
+
+    if (!profileExists && signupProfile?.name && state.db) {
+      await updateProfile(firebaseUser, { displayName: signupProfile.name }).catch(() => {});
+      await setDoc(doc(state.db, "users", firebaseUser.uid), {
+        uid: firebaseUser.uid,
+        name: signupProfile.name,
+        phoneNumber: firebaseUser.phoneNumber || "",
+        role: signupProfile.role,
+        semester: signupProfile.semester,
+        provider: "phone",
+        createdAt: serverTimestamp()
+      });
+      setSemester(signupProfile.semester, { persist: true });
+      setRole(signupProfile.role, { persist: true });
+      await applySignedInUser({
+        uid: firebaseUser.uid,
+        email: null,
+        phoneNumber: firebaseUser.phoneNumber || null,
+        displayName: signupProfile.name,
+        emailVerified: false,
+        providerId: "phone",
+        role: signupProfile.role,
+        semester: signupProfile.semester
+      });
+      showToast("Signed in with Phone");
+      return;
+    }
+
+    if (!profileExists) {
+      showCompleteProfileScreen({
+        uid: firebaseUser.uid,
+        email: "",
+        canonicalEmail: "",
+        phoneNumber: firebaseUser.phoneNumber || "",
+        displayName: firebaseUser.displayName || "",
+        message: "Phone verified! Choose Student View or Teacher View to continue."
+      });
+      return;
+    }
+
+    await applySignedInUser({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || null,
+      phoneNumber: firebaseUser.phoneNumber || null,
+      displayName: firebaseUser.displayName,
+      emailVerified: Boolean(firebaseUser.emailVerified),
+      providerId: "phone"
+    });
+    showToast("Signed in with Phone");
+  } catch (err) {
+    showAuthFeedback(formatAuthError(err));
+  } finally {
+    state.isHandlingPhoneAuth = false;
+    dom.verifyOtpBtn.disabled = false;
+    dom.verifyOtpBtn.textContent = "Verify & Continue";
+  }
 }
 
 function showAuthFeedback(message, type = "error") {
@@ -920,17 +1200,13 @@ async function processGoogleCredential(cred) {
   }
 
   if (!profileExists) {
-    state.pendingGoogleUser = {
+    showCompleteProfileScreen({
       uid: firebaseUser.uid,
       email: gmailCheck.email,
       canonicalEmail: gmailCheck.canonicalEmail,
-      displayName: firebaseUser.displayName || ""
-    };
-    dom.completeProfileEmail.textContent = gmailCheck.email;
-    dom.completeProfileName.value = firebaseUser.displayName || "";
-    dom.completeProfileSem.value = state.semester || "3rd Semester";
-    setAuthScreen("complete-profile", { focus: true });
-    showAuthFeedback("Google verified your Gmail! Choose your role and semester to finish.", "success");
+      displayName: firebaseUser.displayName || "",
+      message: "Google verified your Gmail! Choose Student View or Teacher View to continue."
+    });
     return;
   }
 
@@ -971,33 +1247,44 @@ async function handleCompleteProfileSubmit(event) {
 
   try {
     await updateProfile(current, { displayName: name }).catch(() => {});
-    await setDoc(doc(state.db, "users", current.uid), {
+    const providerId =
+      current.providerData?.[0]?.providerId || (pending.phoneNumber && !pending.email ? "phone" : "password");
+    const profileDoc = {
       uid: current.uid,
       name,
-      email: pending.email,
-      canonicalEmail: pending.canonicalEmail,
       role,
       semester,
-      provider: "google.com",
+      provider: providerId,
       createdAt: serverTimestamp()
-    });
+    };
+    if (pending.email) {
+      profileDoc.email = pending.email;
+      profileDoc.canonicalEmail = pending.canonicalEmail || pending.email;
+    }
+    if (pending.phoneNumber) {
+      profileDoc.phoneNumber = pending.phoneNumber;
+    }
+    await setDoc(doc(state.db, "users", current.uid), profileDoc);
     state.pendingGoogleUser = null;
     setSemester(semester, { persist: true });
     setRole(role, { persist: true });
     await applySignedInUser({
       uid: current.uid,
-      email: pending.email,
+      email: pending.email || null,
+      phoneNumber: pending.phoneNumber || null,
       displayName: name,
-      emailVerified: true,
+      emailVerified: Boolean(pending.email),
+      providerId,
       role,
       semester
     });
-    showToast("Account ready!");
+    showToast(`Signed in as ${role === "teacher" ? "Teacher" : "Student"}`);
   } catch (err) {
     showAuthFeedback(formatAuthError(err));
   } finally {
     dom.completeProfileSubmitBtn.disabled = false;
-    dom.completeProfileSubmitBtn.textContent = "Continue to App";
+    dom.completeProfileSubmitBtn.textContent =
+      state.completeProfileRole === "teacher" ? "Continue as Teacher" : "Continue as Student";
   }
 }
 
@@ -1017,7 +1304,47 @@ async function handleSignIn(event) {
   event.preventDefault();
   clearAuthFeedback();
 
-  const gmailCheck = validateGmailAddress(dom.signinEmail.value);
+  const rawIdentifier = dom.signinEmail.value.trim();
+  if (!rawIdentifier) {
+    showAuthFeedback("Please enter your @gmail.com address or phone number.");
+    dom.signinEmail.focus();
+    return;
+  }
+
+  // Phone number flow (SMS OTP)
+  if (looksLikePhoneInput(rawIdentifier)) {
+    const phoneCheck = normalizePhoneNumber("+977", rawIdentifier);
+    if (!phoneCheck.ok) {
+      showAuthFeedback(phoneCheck.message);
+      dom.signinEmail.focus();
+      return;
+    }
+    if (!ensureFirebaseReady()) return;
+
+    dom.signinSubmitBtn.disabled = true;
+    dom.signinSubmitBtn.textContent = "Sending OTP…";
+
+    try {
+      state.pendingSignupProfile = null;
+      state.phoneReturnScreen = "signin";
+      await sendPhoneOtpTo(phoneCheck.phone);
+      setAuthScreen("phone-otp", { focus: true, preserveFeedback: true });
+      showAuthFeedback(
+        `6-digit OTP code sent to ${phoneCheck.phone}. Enter it below to sign in.`,
+        "success"
+      );
+      showToast("OTP code sent");
+    } catch (err) {
+      resetRecaptchaVerifier();
+      showAuthFeedback(formatAuthError(err));
+    } finally {
+      dom.signinSubmitBtn.disabled = false;
+      syncSigninModeUI();
+    }
+    return;
+  }
+
+  const gmailCheck = validateGmailAddress(rawIdentifier);
   const password = dom.signinPassword.value;
 
   if (!gmailCheck.ok) {
@@ -1047,7 +1374,7 @@ async function handleSignIn(event) {
     showAuthFeedback(formatAuthError(err));
   } finally {
     dom.signinSubmitBtn.disabled = false;
-    dom.signinSubmitBtn.textContent = "Sign In";
+    syncSigninModeUI();
   }
 }
 
@@ -1056,8 +1383,7 @@ async function handleSignUp(event) {
   clearAuthFeedback();
 
   const name = dom.signupName.value.trim();
-  const gmailCheck = validateGmailAddress(dom.signupEmail.value);
-  const password = dom.signupPassword.value;
+  const rawIdentifier = dom.signupEmail.value.trim();
   const role = state.signupRole;
   const semester = dom.signupSem.value || "3rd Semester";
 
@@ -1066,6 +1392,49 @@ async function handleSignUp(event) {
     dom.signupName.focus();
     return;
   }
+  if (!rawIdentifier) {
+    showAuthFeedback("Please enter your @gmail.com address or phone number.");
+    dom.signupEmail.focus();
+    return;
+  }
+
+  // Phone number registration flow (SMS OTP)
+  if (looksLikePhoneInput(rawIdentifier)) {
+    const phoneCheck = normalizePhoneNumber("+977", rawIdentifier);
+    if (!phoneCheck.ok) {
+      showAuthFeedback(phoneCheck.message);
+      dom.signupEmail.focus();
+      return;
+    }
+    if (!ensureFirebaseReady()) return;
+
+    dom.signupSubmitBtn.disabled = true;
+    dom.signupSubmitBtn.textContent = "Sending OTP…";
+
+    try {
+      state.pendingSignupProfile = { name, role, semester };
+      state.phoneReturnScreen = "signup";
+      await sendPhoneOtpTo(phoneCheck.phone);
+      setAuthScreen("phone-otp", { focus: true, preserveFeedback: true });
+      showAuthFeedback(
+        `6-digit OTP code sent to ${phoneCheck.phone}. Enter it below to finish creating your account.`,
+        "success"
+      );
+      showToast("OTP code sent");
+    } catch (err) {
+      state.pendingSignupProfile = null;
+      resetRecaptchaVerifier();
+      showAuthFeedback(formatAuthError(err));
+    } finally {
+      dom.signupSubmitBtn.disabled = false;
+      syncSignupModeUI();
+    }
+    return;
+  }
+
+  const gmailCheck = validateGmailAddress(rawIdentifier);
+  const password = dom.signupPassword.value;
+
   if (!gmailCheck.ok) {
     showAuthFeedback(gmailCheck.message);
     dom.signupEmail.focus();
@@ -1391,6 +1760,7 @@ async function handleSignOut() {
   try {
     state.pendingProfile = null;
     state.pendingGoogleUser = null;
+    clearPhoneFlowState();
     clearResetFlowState();
     await signOut(state.auth);
     setAuthScreen("signin");
@@ -1423,7 +1793,20 @@ function formatAuthError(err) {
     case "auth/popup-blocked":
       return "Popup was blocked by your browser. Please allow popups and try again.";
     case "auth/operation-not-allowed":
-      return "Google Sign-In is not enabled in Firebase Console yet. Enable it under Authentication → Sign-in method → Google.";
+      return "This sign-in method is not enabled in Firebase Console yet. Enable Google and Phone under Authentication → Sign-in method.";
+    case "auth/invalid-phone-number":
+      return "Please enter a valid mobile number with country code (e.g., +9779812345678).";
+    case "auth/missing-phone-number":
+      return "Please enter your mobile number.";
+    case "auth/invalid-verification-code":
+      return "Incorrect 6-digit OTP code. Please check the SMS and try again.";
+    case "auth/code-expired":
+      return "This OTP code has expired. Tap Resend OTP Code to get a new one.";
+    case "auth/quota-exceeded":
+      return "SMS quota exceeded for now. Please try again later or sign in with Google.";
+    case "auth/captcha-check-failed":
+    case "auth/missing-app-credential":
+      return "Security verification failed. Refresh the page and try again.";
     case "auth/unauthorized-domain":
       return "This domain is not authorized in Firebase Console → Authentication → Settings → Authorized domains.";
     case "auth/account-exists-with-different-credential":
@@ -1465,8 +1848,10 @@ async function applySignedInUser(user) {
     return;
   }
 
-  const gmailCheck = validateGmailAddress(user.email);
-  if (!gmailCheck.ok) {
+  const isPhoneUser = Boolean(user.phoneNumber && !user.email) || user.providerId === "phone";
+  const gmailCheck = isPhoneUser ? null : validateGmailAddress(user.email);
+
+  if (!isPhoneUser && !gmailCheck.ok) {
     state.user = null;
     clearSignedInWorkspace();
     dom.authView.classList.remove("hidden");
@@ -1481,7 +1866,7 @@ async function applySignedInUser(user) {
     return;
   }
 
-  if (!user.emailVerified) {
+  if (!isPhoneUser && !user.emailVerified) {
     state.user = null;
     clearSignedInWorkspace();
     dom.authView.classList.remove("hidden");
@@ -1500,17 +1885,6 @@ async function applySignedInUser(user) {
     }
     return;
   }
-
-  state.user = user;
-  dom.authView.classList.add("hidden");
-  dom.userBar.classList.remove("hidden");
-  dom.roleNav.classList.remove("hidden");
-  dom.authenticatedArea.classList.remove("hidden");
-
-  const displayName = user.displayName || user.email?.split("@")[0] || "Campus User";
-  dom.userDisplayName.textContent = displayName;
-  dom.userEmailLabel.textContent = gmailCheck.email;
-  dom.userAvatar.textContent = displayName.charAt(0).toUpperCase();
 
   if (IS_FIREBASE_CONFIGURED && state.db && user.uid && state.pendingProfile?.uid === user.uid) {
     const profileToSave = state.pendingProfile;
@@ -1533,11 +1907,34 @@ async function applySignedInUser(user) {
       if (profileSnap.exists()) {
         if (profileSnap.data().role) resolvedRole = profileSnap.data().role;
         if (profileSnap.data().semester) resolvedSem = profileSnap.data().semester;
+      } else if (!user.role) {
+        // First-time sign-in with no saved profile yet: ask Student View vs Teacher View.
+        showCompleteProfileScreen({
+          uid: user.uid,
+          email: isPhoneUser ? "" : gmailCheck.email,
+          canonicalEmail: isPhoneUser ? "" : gmailCheck.canonicalEmail,
+          phoneNumber: user.phoneNumber || "",
+          displayName: user.displayName || "",
+          message: "Welcome! Choose Student View or Teacher View to get started."
+        });
+        return;
       }
     } catch (err) {
       console.warn("Could not read user profile:", err);
     }
   }
+
+  state.user = user;
+  dom.authView.classList.add("hidden");
+  dom.userBar.classList.remove("hidden");
+  dom.roleNav.classList.remove("hidden");
+  dom.authenticatedArea.classList.remove("hidden");
+
+  const contactLabel = isPhoneUser ? user.phoneNumber : gmailCheck.email;
+  const displayName = user.displayName || (isPhoneUser ? user.phoneNumber : user.email?.split("@")[0]) || "Campus User";
+  dom.userDisplayName.textContent = displayName;
+  dom.userEmailLabel.textContent = contactLabel;
+  dom.userAvatar.textContent = isPhoneUser && !user.displayName ? "P" : displayName.charAt(0).toUpperCase();
 
   setSemester(resolvedSem, { persist: true });
   setRole(resolvedRole, { persist: true });
@@ -1688,7 +2085,7 @@ async function initFirebaseBackend() {
     await handleIncomingEmailAction();
 
     onAuthStateChanged(state.auth, (firebaseUser) => {
-      if (state.isHandlingGoogleAuth) return;
+      if (state.isHandlingGoogleAuth || state.isHandlingPhoneAuth) return;
       if (state.pendingResetCode) return;
       if (firebaseUser && state.pendingGoogleUser?.uid === firebaseUser.uid) {
         return;
@@ -1697,8 +2094,12 @@ async function initFirebaseBackend() {
         applySignedInUser({
           uid: firebaseUser.uid,
           email: firebaseUser.email,
+          phoneNumber: firebaseUser.phoneNumber || null,
           displayName: firebaseUser.displayName,
-          emailVerified: firebaseUser.emailVerified
+          emailVerified: firebaseUser.emailVerified,
+          providerId:
+            firebaseUser.providerData?.[0]?.providerId ||
+            (firebaseUser.phoneNumber && !firebaseUser.email ? "phone" : "password")
         });
       } else {
         applySignedInUser(null);
