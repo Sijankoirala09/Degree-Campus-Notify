@@ -41,7 +41,10 @@ import {
   increment,
   serverTimestamp,
   setDoc,
-  getFirestore
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import {
   getStorage,
@@ -98,7 +101,12 @@ const STORAGE_KEYS = {
   ackedSession: "dcn_acked_session",
   notifiedSession: "dcn_notified_session",
   rosters: "dcn_subject_rosters",
-  subjects: "dcn_subjects"
+  subjects: "dcn_subjects",
+  cachedUser: "dcn_cached_user",
+  currentClass: "dcn_current_class",
+  history: "dcn_class_history",
+  notes: "dcn_study_notes",
+  attendees: "dcn_live_attendees"
 };
 
 /* --------------------------------------------------------------------------
@@ -348,19 +356,138 @@ async function init() {
   bindEvents();
   initMouseAnimations();
   setAuthScreen("signin");
+  hydrateCachedWorkspace();
+  updateConnectionStatus();
 
   await registerServiceWorker();
   updatePushBanner();
+
+  // If offline and already signed in before, open the cached workspace right away.
+  const cachedUser = loadCachedUser();
+  if (!navigator.onLine && cachedUser) {
+    await applySignedInUser(cachedUser, { fromOfflineCache: true });
+  } else if (!navigator.onLine && !cachedUser) {
+    showAuthFeedback("You're offline. Internet connection is required to sign in.");
+  }
 
   if (IS_FIREBASE_CONFIGURED) {
     await initFirebaseBackend();
   } else {
     dom.modeBadge.classList.add("hidden");
-    applySignedInUser(null);
+    if (!cachedUser) applySignedInUser(null);
   }
 
   // Refresh elapsed time label every 15 seconds while a class is active
   setInterval(updateElapsedLabels, 15000);
+}
+
+function loadCachedJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function persistCachedJson(key, value) {
+  try {
+    if (value === null || value === undefined) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch (err) {
+    console.warn(`Could not cache ${key}:`, err);
+  }
+}
+
+function loadCachedUser() {
+  const cached = loadCachedJson(STORAGE_KEYS.cachedUser, null);
+  return cached && cached.uid ? cached : null;
+}
+
+function saveCachedUser(userObj) {
+  if (!userObj?.uid) return;
+  persistCachedJson(STORAGE_KEYS.cachedUser, {
+    uid: userObj.uid,
+    email: userObj.email || null,
+    phoneNumber: userObj.phoneNumber || null,
+    displayName: userObj.displayName || "",
+    emailVerified: Boolean(userObj.emailVerified),
+    providerId: userObj.providerId || "password",
+    role: userObj.role || state.role,
+    semester: userObj.semester || state.semester
+  });
+}
+
+function clearCachedUser() {
+  persistCachedJson(STORAGE_KEYS.cachedUser, null);
+}
+
+function clearCachedWorkspace() {
+  persistCachedJson(STORAGE_KEYS.currentClass, null);
+  persistCachedJson(STORAGE_KEYS.history, null);
+  persistCachedJson(STORAGE_KEYS.notes, null);
+  persistCachedJson(STORAGE_KEYS.attendees, null);
+}
+
+function hydrateCachedWorkspace() {
+  const cachedClass = loadCachedJson(STORAGE_KEYS.currentClass, null);
+  const cachedHistory = loadCachedJson(STORAGE_KEYS.history, []);
+  const cachedNotes = loadCachedJson(STORAGE_KEYS.notes, []);
+  const cachedAttendees = loadCachedJson(STORAGE_KEYS.attendees, []);
+
+  state.currentClass = cachedClass && cachedClass.active ? cachedClass : null;
+  state.historyItems = Array.isArray(cachedHistory) ? cachedHistory : [];
+  state.studyNotes = Array.isArray(cachedNotes) ? cachedNotes : [];
+  state.allAcknowledgedDocs = Array.isArray(cachedAttendees) ? cachedAttendees : [];
+
+  renderHistory(state.historyItems.slice(0, 4));
+  renderSubjectAttendance();
+  renderStudentNotes();
+  renderTeacherNotesList();
+  renderLiveAttendance();
+  renderRosterSheet();
+}
+
+function ensureOnlineForAuth(actionLabel = "sign in") {
+  if (navigator.onLine) return true;
+  showAuthFeedback(`Internet connection is required to ${actionLabel}. Please connect and try again.`);
+  return false;
+}
+
+function updateConnectionStatus() {
+  const online = navigator.onLine;
+  dom.modeBadge.classList.remove("hidden");
+  if (online) {
+    dom.modeBadge.textContent = "Live";
+    dom.modeBadge.classList.add("live");
+    dom.modeBadge.title = "Connected — live sync active";
+  } else {
+    dom.modeBadge.textContent = "Offline";
+    dom.modeBadge.classList.remove("live");
+    dom.modeBadge.title = "Offline mode — changes are saved locally and sync when back online";
+  }
+}
+
+async function runFirestoreWrite(promise, { timeoutMs = 1500 } = {}) {
+  if (!navigator.onLine) {
+    // Queued by Firestore persistentLocalCache — syncs automatically when back online.
+    promise.catch((err) => console.warn("Offline queued write warning:", err));
+    return { queued: true };
+  }
+  let timer;
+  try {
+    return await Promise.race([
+      promise.then(() => ({ queued: false })),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ queued: true }), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function getInitialTheme() {
@@ -519,6 +646,24 @@ function bindEvents() {
     state.deferredInstallPrompt = null;
     dom.installAppBtn.classList.add("hidden");
     showToast("Degree Campus Notify installed");
+  });
+
+  window.addEventListener("online", () => {
+    updateConnectionStatus();
+    if (state.user) {
+      showToast("Back online — syncing changes");
+    } else if (dom.authFeedback.textContent.includes("You're offline")) {
+      clearAuthFeedback();
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    updateConnectionStatus();
+    if (state.user) {
+      showToast("Offline mode — changes saved locally");
+    } else {
+      showAuthFeedback("You're offline. Internet connection is required to sign in.");
+    }
   });
 }
 
@@ -805,6 +950,7 @@ async function sendPhoneOtpTo(e164Phone) {
 
 async function handleResendPhoneOtp() {
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("resend the OTP code")) return;
   const target = state.pendingPhoneNumber;
   if (!target) {
     setAuthScreen(state.phoneReturnScreen || "signin", { focus: true });
@@ -831,6 +977,7 @@ async function handleResendPhoneOtp() {
 async function handleVerifyPhoneOtp(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("verify the OTP code")) return;
 
   const code = dom.phoneOtpInput.value.replace(/\D/g, "").trim();
   if (code.length !== 6) {
@@ -1134,6 +1281,7 @@ function extractResetCode(rawValue) {
 
 async function handleGoogleSignIn() {
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("sign in with Google")) return;
   if (!ensureFirebaseReady()) return;
 
   const provider = new GoogleAuthProvider();
@@ -1223,6 +1371,7 @@ async function processGoogleCredential(cred) {
 async function handleCompleteProfileSubmit(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("complete your account setup")) return;
 
   const current = state.auth?.currentUser;
   const pending = state.pendingGoogleUser;
@@ -1303,6 +1452,7 @@ function ensureFirebaseReady() {
 async function handleSignIn(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("sign in")) return;
 
   const rawIdentifier = dom.signinEmail.value.trim();
   if (!rawIdentifier) {
@@ -1381,6 +1531,7 @@ async function handleSignIn(event) {
 async function handleSignUp(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("create an account")) return;
 
   const name = dom.signupName.value.trim();
   const rawIdentifier = dom.signupEmail.value.trim();
@@ -1502,6 +1653,7 @@ async function handleSignUp(event) {
 }
 
 async function handleCheckVerified() {
+  if (!ensureOnlineForAuth("verify your Gmail")) return;
   if (!ensureFirebaseReady() || !state.auth.currentUser) {
     setAuthScreen("signin");
     return;
@@ -1537,6 +1689,7 @@ async function handleCheckVerified() {
 }
 
 async function handleResendVerification() {
+  if (!ensureOnlineForAuth("resend the verification email")) return;
   if (!ensureFirebaseReady() || !state.auth.currentUser) {
     setAuthScreen("signin");
     return;
@@ -1562,6 +1715,7 @@ async function handleResendVerification() {
 async function handleResetPassword(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("reset your password")) return;
 
   const gmailCheck = validateGmailAddress(dom.resetEmail.value);
   if (!gmailCheck.ok) {
@@ -1596,6 +1750,7 @@ async function handleResetPassword(event) {
 
 async function handleResendResetEmail() {
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("resend the reset email")) return;
   const targetEmail = state.resetEmailAddress || dom.resetEmail.value.trim().toLowerCase();
   const gmailCheck = validateGmailAddress(targetEmail);
   if (!gmailCheck.ok) {
@@ -1626,6 +1781,7 @@ async function handleResendResetEmail() {
 async function handleVerifyResetCode(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("verify your reset code")) return;
 
   const code = extractResetCode(dom.resetCodeInput.value);
   if (!code) {
@@ -1664,6 +1820,7 @@ async function handleVerifyResetCode(event) {
 async function handleConfirmNewPassword(event) {
   event.preventDefault();
   clearAuthFeedback();
+  if (!ensureOnlineForAuth("update your password")) return;
 
   const newPassword = dom.resetNewPassword.value;
   const confirmPassword = dom.resetConfirmPassword.value;
@@ -1756,15 +1913,19 @@ async function handleIncomingEmailAction() {
 }
 
 async function handleSignOut() {
-  if (!state.auth) return;
   try {
     state.pendingProfile = null;
     state.pendingGoogleUser = null;
     clearPhoneFlowState();
     clearResetFlowState();
-    await signOut(state.auth);
+    clearCachedUser();
+    clearCachedWorkspace();
+    if (state.auth) {
+      await signOut(state.auth).catch(() => {});
+    }
+    applySignedInUser(null);
     setAuthScreen("signin");
-    showToast("Signed out");
+    showToast(navigator.onLine ? "Signed out" : "Signed out — internet required to sign back in");
   } catch (err) {
     console.error("Sign out error:", err);
     showToast("Could not sign out");
@@ -1834,7 +1995,7 @@ function clearSignedInWorkspace() {
   dom.historySection.classList.add("hidden");
 }
 
-async function applySignedInUser(user) {
+async function applySignedInUser(user, { fromOfflineCache = false } = {}) {
   if (!user) {
     state.user = null;
     dom.authView.classList.remove("hidden");
@@ -1853,6 +2014,7 @@ async function applySignedInUser(user) {
 
   if (!isPhoneUser && !gmailCheck.ok) {
     state.user = null;
+    clearCachedUser();
     clearSignedInWorkspace();
     dom.authView.classList.remove("hidden");
     dom.userBar.classList.add("hidden");
@@ -1890,25 +2052,34 @@ async function applySignedInUser(user) {
     const profileToSave = state.pendingProfile;
     state.pendingProfile = null;
     try {
-      await setDoc(doc(state.db, "users", user.uid), {
-        ...profileToSave,
-        createdAt: serverTimestamp()
-      });
+      await runFirestoreWrite(
+        setDoc(doc(state.db, "users", user.uid), {
+          ...profileToSave,
+          createdAt: serverTimestamp()
+        })
+      );
     } catch (err) {
       console.warn("Could not save pending user profile:", err);
     }
   }
 
-  let resolvedRole = user.role || state.role;
-  let resolvedSem = user.semester || state.semester;
-  if (IS_FIREBASE_CONFIGURED && state.db && user.uid) {
+  const cachedSameUser = loadCachedUser();
+  const fallbackRole =
+    user.role || (cachedSameUser?.uid === user.uid ? cachedSameUser.role : state.role);
+  const fallbackSem =
+    user.semester || (cachedSameUser?.uid === user.uid ? cachedSameUser.semester : state.semester);
+
+  let resolvedRole = fallbackRole;
+  let resolvedSem = fallbackSem;
+
+  if (!fromOfflineCache && IS_FIREBASE_CONFIGURED && state.db && user.uid && navigator.onLine) {
     try {
       const profileSnap = await getDoc(doc(state.db, "users", user.uid));
       if (profileSnap.exists()) {
         if (profileSnap.data().role) resolvedRole = profileSnap.data().role;
         if (profileSnap.data().semester) resolvedSem = profileSnap.data().semester;
-      } else if (!user.role) {
-        // First-time sign-in with no saved profile yet: ask Student View vs Teacher View.
+      } else if (!profileSnap.metadata?.fromCache && !user.role) {
+        // First-time online sign-in with no saved profile yet: ask Student View vs Teacher View.
         showCompleteProfileScreen({
           uid: user.uid,
           email: isPhoneUser ? "" : gmailCheck.email,
@@ -1920,11 +2091,18 @@ async function applySignedInUser(user) {
         return;
       }
     } catch (err) {
-      console.warn("Could not read user profile:", err);
+      console.warn("Using cached user profile (offline/unavailable):", err);
     }
   }
 
-  state.user = user;
+  const mergedUser = {
+    ...user,
+    role: resolvedRole,
+    semester: resolvedSem
+  };
+  state.user = mergedUser;
+  saveCachedUser(mergedUser);
+
   dom.authView.classList.add("hidden");
   dom.userBar.classList.remove("hidden");
   dom.roleNav.classList.remove("hidden");
@@ -1938,9 +2116,14 @@ async function applySignedInUser(user) {
 
   setSemester(resolvedSem, { persist: true });
   setRole(resolvedRole, { persist: true });
-  startRealtimeListeners();
 
-  if (state.messaging && "Notification" in window && Notification.permission === "granted") {
+  if (state.db) {
+    startRealtimeListeners();
+  } else {
+    hydrateCachedWorkspace();
+  }
+
+  if (navigator.onLine && state.messaging && "Notification" in window && Notification.permission === "granted") {
     await registerFcmToken();
   }
 }
@@ -2055,34 +2238,45 @@ async function initFirebaseBackend() {
   try {
     const app = initializeApp(FIREBASE_CONFIG);
     state.auth = getAuth(app);
-    state.db = getFirestore(app);
+    try {
+      state.db = initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      });
+    } catch (cacheErr) {
+      console.warn("Persistent Firestore cache unavailable, falling back to memory:", cacheErr);
+      state.db = getFirestore(app);
+    }
     state.storage = getStorage(app);
 
-    isAnalyticsSupported()
-      .then((ok) => {
-        if (ok) getAnalytics(app);
-      })
-      .catch(() => {});
-
-    dom.modeBadge.textContent = "Live";
-    dom.modeBadge.classList.remove("hidden");
-    dom.modeBadge.classList.add("live");
-
-    // Complete Google Sign-In redirect flow if popup was blocked (before auth listener).
-    try {
-      state.isHandlingGoogleAuth = true;
-      const redirectCred = await getRedirectResult(state.auth);
-      if (redirectCred?.user) {
-        await processGoogleCredential(redirectCred);
-      }
-    } catch (redirectErr) {
-      showAuthFeedback(formatAuthError(redirectErr));
-    } finally {
-      state.isHandlingGoogleAuth = false;
+    if (navigator.onLine) {
+      isAnalyticsSupported()
+        .then((ok) => {
+          if (ok) getAnalytics(app);
+        })
+        .catch(() => {});
     }
 
-    // Automatically handle password reset or email verification links opened in-app.
-    await handleIncomingEmailAction();
+    updateConnectionStatus();
+
+    // Only attempt redirect/email-action network calls when online.
+    if (navigator.onLine) {
+      try {
+        state.isHandlingGoogleAuth = true;
+        const redirectCred = await getRedirectResult(state.auth);
+        if (redirectCred?.user) {
+          await processGoogleCredential(redirectCred);
+        }
+      } catch (redirectErr) {
+        showAuthFeedback(formatAuthError(redirectErr));
+      } finally {
+        state.isHandlingGoogleAuth = false;
+      }
+
+      // Automatically handle password reset or email verification links opened in-app.
+      await handleIncomingEmailAction();
+    }
 
     onAuthStateChanged(state.auth, (firebaseUser) => {
       if (state.isHandlingGoogleAuth || state.isHandlingPhoneAuth) return;
@@ -2102,6 +2296,12 @@ async function initFirebaseBackend() {
             (firebaseUser.phoneNumber && !firebaseUser.email ? "phone" : "password")
         });
       } else {
+        const cached = loadCachedUser();
+        if (!navigator.onLine && cached) {
+          // Keep offline cached session usable until back online.
+          return;
+        }
+        clearCachedUser();
         applySignedInUser(null);
       }
     });
@@ -2143,11 +2343,14 @@ function startRealtimeListeners() {
     currentClassRef,
     (snapshot) => {
       const data = snapshot.exists() ? snapshot.data() : null;
+      persistCachedJson(STORAGE_KEYS.currentClass, data);
       handleClassStateUpdate(data);
     },
     (err) => {
       console.error("Firestore listener error:", err);
-      showToast("Connection issue — retrying sync");
+      if (navigator.onLine) {
+        showToast("Connection issue — retrying sync");
+      }
     }
   );
 
@@ -2160,6 +2363,7 @@ function startRealtimeListeners() {
     historyQuery,
     (snapshot) => {
       state.historyItems = snapshot.docs.map((d) => d.data());
+      persistCachedJson(STORAGE_KEYS.history, state.historyItems);
       renderHistory(state.historyItems.slice(0, 4));
       renderSubjectAttendance();
     },
@@ -2173,6 +2377,7 @@ function startRealtimeListeners() {
     attendeesQuery,
     (snapshot) => {
       state.allAcknowledgedDocs = snapshot.docs.map((d) => ({ docId: d.id, ...d.data() }));
+      persistCachedJson(STORAGE_KEYS.attendees, state.allAcknowledgedDocs);
       renderLiveAttendance();
     },
     (err) => {
@@ -2209,6 +2414,7 @@ function startRealtimeListeners() {
     notesQuery,
     (snapshot) => {
       state.studyNotes = snapshot.docs.map((d) => d.data());
+      persistCachedJson(STORAGE_KEYS.notes, state.studyNotes);
       renderStudentNotes();
       renderTeacherNotesList();
     },
@@ -2577,11 +2783,13 @@ async function saveRosterForSubject(subject, students) {
 
   if (state.db) {
     try {
-      await setDoc(doc(state.db, "subjectRosters", getSubjectKey(subject)), {
-        subject,
-        students: normalized,
-        updatedAt: serverTimestamp()
-      });
+      await runFirestoreWrite(
+        setDoc(doc(state.db, "subjectRosters", getSubjectKey(subject)), {
+          subject,
+          students: normalized,
+          updatedAt: serverTimestamp()
+        })
+      );
     } catch (err) {
       console.warn("Could not sync roster to Firestore:", err);
     }
@@ -2709,7 +2917,7 @@ async function handlePublishNote(event) {
 
     if (file) {
       let uploaded = false;
-      if (state.storage) {
+      if (state.storage && navigator.onLine) {
         try {
           const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
           const storageRef = ref(state.storage, `studyNotes/${noteId}/${safeName}`);
@@ -2725,12 +2933,16 @@ async function handlePublishNote(event) {
         if (file.size <= 700 * 1024) {
           pdfUrl = await readFileAsDataUrl(file);
         } else {
-          throw new Error("Enable Firebase Storage for PDFs over 700 KB, or paste a PDF link.");
+          throw new Error(
+            navigator.onLine
+              ? "Enable Firebase Storage for PDFs over 700 KB, or paste a PDF link."
+              : "Offline mode: attach a PDF under 700 KB, write a note, or paste a PDF link."
+          );
         }
       }
     }
 
-    await setDoc(doc(state.db, "studyNotes", noteId), {
+    const noteDoc = {
       noteId,
       subject: state.noteSubject,
       semester: state.semester,
@@ -2740,16 +2952,29 @@ async function handlePublishNote(event) {
       pdfName,
       pdfSize,
       audience: "students",
-      teacherName: state.user?.displayName || state.user?.email || "Teacher",
-      createdAtMs: Date.now(),
-      createdAt: serverTimestamp()
-    });
+      teacherName: state.user?.displayName || state.user?.email || state.user?.phoneNumber || "Teacher",
+      createdAtMs: Date.now()
+    };
+
+    const { queued } = await runFirestoreWrite(
+      setDoc(doc(state.db, "studyNotes", noteId), {
+        ...noteDoc,
+        createdAt: serverTimestamp()
+      })
+    );
+
+    if (queued) {
+      state.studyNotes = [noteDoc, ...state.studyNotes.filter((n) => n.noteId !== noteId)];
+      persistCachedJson(STORAGE_KEYS.notes, state.studyNotes);
+      renderStudentNotes();
+      renderTeacherNotesList();
+    }
 
     dom.noteTitleInput.value = "";
     dom.noteBodyInput.value = "";
     dom.notePdfUrl.value = "";
     clearPendingPdf();
-    showToast("Note & PDF sent to students");
+    showToast(queued ? "Saved offline — will send when back online" : "Note & PDF sent to students");
   } catch (err) {
     console.error("Failed to publish note:", err);
     showToast(err?.message || "Could not send note");
@@ -2768,8 +2993,14 @@ async function handleDeleteNoteClick(event) {
 
   btn.disabled = true;
   try {
-    await deleteDoc(doc(state.db, "studyNotes", noteId));
-    showToast("Note removed");
+    const { queued } = await runFirestoreWrite(deleteDoc(doc(state.db, "studyNotes", noteId)));
+    if (queued) {
+      state.studyNotes = state.studyNotes.filter((n) => n.noteId !== noteId);
+      persistCachedJson(STORAGE_KEYS.notes, state.studyNotes);
+      renderStudentNotes();
+      renderTeacherNotesList();
+    }
+    showToast(queued ? "Removed offline — will sync when online" : "Note removed");
   } catch (err) {
     console.error("Delete note failed:", err);
     btn.disabled = false;
@@ -2887,12 +3118,21 @@ async function handleLiveAttendeeNameChange(event) {
   }
 
   try {
-    await setDoc(
-      doc(state.db, "classes", "current", "acknowledgements", docId),
-      { name: nextName },
-      { merge: true }
+    const { queued } = await runFirestoreWrite(
+      setDoc(
+        doc(state.db, "classes", "current", "acknowledgements", docId),
+        { name: nextName },
+        { merge: true }
+      )
     );
-    showToast(`Updated: ${nextName}`);
+    if (queued) {
+      state.allAcknowledgedDocs = state.allAcknowledgedDocs.map((d) =>
+        d.docId === docId ? { ...d, name: nextName } : d
+      );
+      persistCachedJson(STORAGE_KEYS.attendees, state.allAcknowledgedDocs);
+      renderLiveAttendance();
+    }
+    showToast(queued ? `Saved offline: ${nextName}` : `Updated: ${nextName}`);
   } catch (err) {
     console.error("Failed to rename attendee:", err);
     showToast("Could not update student name");
@@ -2976,21 +3216,32 @@ async function handleSaveSubjectAttendance() {
 
   try {
     const recordId = `att_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
-    await setDoc(doc(state.db, "classHistory", recordId), {
+    const recordDoc = {
       sessionId: recordId,
       subject,
       semester: state.semester,
       note: "Roll Call",
-      startedBy: state.user?.displayName || state.user?.email || "Teacher",
+      startedBy: state.user?.displayName || state.user?.email || state.user?.phoneNumber || "Teacher",
       startedAtMs: nowMs,
       endedAtMs: nowMs,
       seenCount: presentStudents.length,
       absentCount: absentStudents.length,
       attendees: presentStudents,
       absentStudents
-    });
+    };
+    const { queued } = await runFirestoreWrite(setDoc(doc(state.db, "classHistory", recordId), recordDoc));
+    if (queued) {
+      state.historyItems = [recordDoc, ...state.historyItems.filter((h) => h.sessionId !== recordId)];
+      persistCachedJson(STORAGE_KEYS.history, state.historyItems);
+      renderHistory(state.historyItems.slice(0, 4));
+      renderSubjectAttendance();
+    }
 
-    showToast(`Saved ${subject}: ${presentStudents.length} Present, ${absentStudents.length} Absent`);
+    showToast(
+      queued
+        ? `Saved offline (${subject}): ${presentStudents.length} Present, ${absentStudents.length} Absent`
+        : `Saved ${subject}: ${presentStudents.length} Present, ${absentStudents.length} Absent`
+    );
   } catch (err) {
     console.error("Failed to save subject attendance:", err);
     showToast("Could not save attendance");
@@ -3018,27 +3269,41 @@ async function handleManualAttendance(event) {
     const classRef = doc(state.db, "classes", "current");
     const manualId = `manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const ackRef = doc(state.db, "classes", "current", "acknowledgements", manualId);
+    const ackData = {
+      sessionId: current.sessionId,
+      uid: null,
+      name: studentName,
+      manual: true,
+      acknowledgedAtMs: Date.now()
+    };
 
-    await runTransaction(state.db, async (transaction) => {
-      const classSnap = await transaction.get(classRef);
-      if (!classSnap.exists() || !classSnap.data().active) return;
+    if (navigator.onLine) {
+      await runTransaction(state.db, async (transaction) => {
+        const classSnap = await transaction.get(classRef);
+        if (!classSnap.exists() || !classSnap.data().active) return;
 
-      const liveSessionId = classSnap.data().sessionId;
-      if (liveSessionId !== current.sessionId) return;
+        const liveSessionId = classSnap.data().sessionId;
+        if (liveSessionId !== current.sessionId) return;
 
-      transaction.set(ackRef, {
-        sessionId: liveSessionId,
-        uid: null,
-        name: studentName,
-        manual: true,
-        acknowledgedAtMs: Date.now(),
-        acknowledgedAt: serverTimestamp()
+        transaction.set(ackRef, {
+          ...ackData,
+          acknowledgedAt: serverTimestamp()
+        });
+        transaction.update(classRef, { seenCount: increment(1) });
       });
-      transaction.update(classRef, { seenCount: increment(1) });
-    });
+    } else {
+      await runFirestoreWrite(setDoc(ackRef, { ...ackData, acknowledgedAt: serverTimestamp() }));
+      await runFirestoreWrite(setDoc(classRef, { seenCount: increment(1) }, { merge: true }));
+      state.allAcknowledgedDocs = [...state.allAcknowledgedDocs, { docId: manualId, ...ackData }];
+      persistCachedJson(STORAGE_KEYS.attendees, state.allAcknowledgedDocs);
+      state.currentClass = { ...current, seenCount: (current.seenCount || 0) + 1 };
+      persistCachedJson(STORAGE_KEYS.currentClass, state.currentClass);
+      renderLiveAttendance();
+      renderViews();
+    }
 
     dom.manualStudentInput.value = "";
-    showToast(`Marked ${studentName} present`);
+    showToast(navigator.onLine ? `Marked ${studentName} present` : `Marked ${studentName} present offline`);
   } catch (err) {
     console.error("Manual attendance error:", err);
     showToast("Could not mark attendance");
@@ -3107,16 +3372,26 @@ async function handleStartClass(event) {
       subject,
       semester: state.semester,
       note,
-      startedBy: state.user?.displayName || state.user?.email || "Teacher",
+      startedBy: state.user?.displayName || state.user?.email || state.user?.phoneNumber || "Teacher",
       startedAtMs,
-      startedAt: serverTimestamp(),
       seenCount: 0
     };
-    await setDoc(doc(state.db, "classes", "current"), payload);
-    await dispatchFcmNotification(payload);
+    const { queued } = await runFirestoreWrite(
+      setDoc(doc(state.db, "classes", "current"), {
+        ...payload,
+        startedAt: serverTimestamp()
+      })
+    );
+    if (queued) {
+      persistCachedJson(STORAGE_KEYS.currentClass, payload);
+      handleClassStateUpdate(payload);
+    }
+    if (navigator.onLine) {
+      await dispatchFcmNotification(payload);
+    }
 
     resetEndConfirm();
-    showToast(`Students notified for ${subject}`);
+    showToast(queued ? `Class started offline (${subject}) — will notify when online` : `Students notified for ${subject}`);
   } catch (err) {
     console.error("Failed to start class:", err);
     showToast("Could not start class. Try again.");
@@ -3153,17 +3428,19 @@ async function handleEndClass() {
     const endedAtMs = Date.now();
     const activeSnapshot = state.currentClass;
 
-    await setDoc(
-      doc(state.db, "classes", "current"),
-      {
-        active: false,
-        endedAt: serverTimestamp()
-      },
-      { merge: true }
+    const { queued } = await runFirestoreWrite(
+      setDoc(
+        doc(state.db, "classes", "current"),
+        {
+          active: false,
+          endedAt: serverTimestamp()
+        },
+        { merge: true }
+      )
     );
 
     if (activeSnapshot?.sessionId) {
-      await setDoc(doc(state.db, "classHistory", activeSnapshot.sessionId), {
+      const historyDoc = {
         sessionId: activeSnapshot.sessionId,
         subject: activeSnapshot.subject || "Class",
         semester: activeSnapshot.semester || state.semester,
@@ -3176,12 +3453,24 @@ async function handleEndClass() {
           name: a.name || "Student",
           timeMs: a.acknowledgedAtMs || endedAtMs
         }))
-      });
+      };
+      await runFirestoreWrite(setDoc(doc(state.db, "classHistory", activeSnapshot.sessionId), historyDoc));
+      if (queued) {
+        state.historyItems = [historyDoc, ...state.historyItems.filter((h) => h.sessionId !== historyDoc.sessionId)];
+        persistCachedJson(STORAGE_KEYS.history, state.historyItems);
+        renderHistory(state.historyItems.slice(0, 4));
+        renderSubjectAttendance();
+      }
+    }
+
+    if (queued) {
+      persistCachedJson(STORAGE_KEYS.currentClass, { active: false });
+      handleClassStateUpdate(null);
     }
 
     dom.teacherNoteInput.value = "";
     syncRoomPresets();
-    showToast("Class ended");
+    showToast(queued ? "Class ended offline — will sync when online" : "Class ended");
   } catch (err) {
     console.error("Failed to end class:", err);
     showToast("Could not end class. Try again.");
@@ -3206,33 +3495,44 @@ async function handleAcknowledgeClass() {
     const classRef = doc(state.db, "classes", "current");
     const ackId = state.user?.uid || state.deviceId;
     const ackRef = doc(state.db, "classes", "current", "acknowledgements", ackId);
+    const ackData = {
+      sessionId: current.sessionId,
+      uid: state.user?.uid || null,
+      name: state.user?.displayName || state.user?.email || state.user?.phoneNumber || "Student",
+      email: state.user?.email || "",
+      acknowledgedAtMs: Date.now()
+    };
 
-    await runTransaction(state.db, async (transaction) => {
-      const classSnap = await transaction.get(classRef);
-      if (!classSnap.exists() || !classSnap.data().active) return;
+    if (navigator.onLine) {
+      await runTransaction(state.db, async (transaction) => {
+        const classSnap = await transaction.get(classRef);
+        if (!classSnap.exists() || !classSnap.data().active) return;
 
-      const liveSessionId = classSnap.data().sessionId;
-      if (liveSessionId !== current.sessionId) return;
+        const liveSessionId = classSnap.data().sessionId;
+        if (liveSessionId !== current.sessionId) return;
 
-      const ackSnap = await transaction.get(ackRef);
-      if (ackSnap.exists() && ackSnap.data().sessionId === liveSessionId) {
-        return;
-      }
+        const ackSnap = await transaction.get(ackRef);
+        if (ackSnap.exists() && ackSnap.data().sessionId === liveSessionId) {
+          return;
+        }
 
-      transaction.set(ackRef, {
-        sessionId: liveSessionId,
-        uid: state.user?.uid || null,
-        name: state.user?.displayName || state.user?.email || "Student",
-        email: state.user?.email || "",
-        acknowledgedAtMs: Date.now(),
-        acknowledgedAt: serverTimestamp()
+        transaction.set(ackRef, {
+          ...ackData,
+          acknowledgedAt: serverTimestamp()
+        });
+        transaction.update(classRef, { seenCount: increment(1) });
       });
-      transaction.update(classRef, { seenCount: increment(1) });
-    });
+    } else {
+      await runFirestoreWrite(setDoc(ackRef, { ...ackData, acknowledgedAt: serverTimestamp() }));
+      await runFirestoreWrite(setDoc(classRef, { seenCount: increment(1) }, { merge: true }));
+      state.currentClass = { ...current, seenCount: (current.seenCount || 0) + 1 };
+      persistCachedJson(STORAGE_KEYS.currentClass, state.currentClass);
+      renderViews();
+    }
 
     localStorage.setItem(STORAGE_KEYS.ackedSession, current.sessionId);
     renderAckButton(current.sessionId);
-    showToast("Marked as On My Way");
+    showToast(navigator.onLine ? "Marked as On My Way" : "Marked offline — will sync when online");
   } catch (err) {
     console.error("Failed to acknowledge class:", err);
     dom.ackBtn.disabled = false;

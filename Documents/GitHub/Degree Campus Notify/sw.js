@@ -1,8 +1,10 @@
 /* ==========================================================================
-   Degree Campus Notify — Service Worker (PWA Cache + Firebase Cloud Messaging)
+   Degree Campus Notify — Service Worker (Offline App Shell + SDK Cache + FCM)
    ========================================================================== */
 
-const CACHE_NAME = "degree-campus-notify-v8";
+const CACHE_NAME = "degree-campus-notify-v9";
+const FIREBASE_CACHE = "dcn-firebase-sdk-v11.6.0";
+
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -13,6 +15,17 @@ const APP_SHELL = [
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png"
+];
+
+const FIREBASE_SDK_URLS = [
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-analytics.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-messaging.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-app-compat.js",
+  "https://www.gstatic.com/firebasejs/11.6.0/firebase-messaging-compat.js"
 ];
 
 /* --------------------------------------------------------------------------
@@ -70,16 +83,26 @@ if (isFirebaseConfigured) {
    -------------------------------------------------------------------------- */
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    Promise.all([
+      caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)),
+      caches.open(FIREBASE_CACHE).then((cache) =>
+        Promise.allSettled(
+          FIREBASE_SDK_URLS.map((url) =>
+            cache.match(url).then((existing) => (existing ? existing : cache.add(url)))
+          )
+        )
+      )
+    ])
   );
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
+  const keepCaches = new Set([CACHE_NAME, FIREBASE_CACHE]);
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys.filter((key) => !keepCaches.has(key)).map((key) => caches.delete(key))
       )
     )
   );
@@ -91,9 +114,28 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+
+  // Cache-first for pinned Firebase SDK modules so the app boots fully offline.
+  if (url.origin === "https://www.gstatic.com" && url.pathname.startsWith("/firebasejs/")) {
+    event.respondWith(
+      caches.open(FIREBASE_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((response) => {
+            if (response && (response.status === 200 || response.type === "opaque")) {
+              cache.put(request, response.clone());
+            }
+            return response;
+          });
+        })
+      )
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for app shell so changes deploy immediately, cache fallback offline.
+  // Network-first for app shell so updates deploy immediately, cache fallback offline.
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -103,7 +145,15 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match("./index.html")))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === "navigate") {
+            return caches.match("./index.html");
+          }
+          return undefined;
+        })
+      )
   );
 });
 
